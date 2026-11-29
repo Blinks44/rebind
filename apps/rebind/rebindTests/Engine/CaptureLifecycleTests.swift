@@ -72,6 +72,10 @@ struct CaptureLifecycleTests {
         #expect(!EventTapWorker.mayRecover(at: 60 * second + 1, recent: &recent))
     }
 
+    @Test func sessionTapAppendsAfterHeadModifierRemappers() {
+        #expect(EventTapWorker.tapPlacement == .tailAppendEventTap)
+    }
+
     @Test func outputFailureClearsPointerCaptureAsWellAsOutput() {
         let mailbox = EngineMailbox()
         let binding = rebind.Binding(

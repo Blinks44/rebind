@@ -135,13 +135,18 @@ nonisolated final class EventTapWorker {
         return types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
     }
 
+    /// Append at the tail of the session tap so modifier remappers that insert at the head
+    /// (such as Hyperkey) translate flags before Rebind records or matches them, regardless of
+    /// launch order or tap recreation.
+    static let tapPlacement: CGEventTapPlacement = .tailAppendEventTap
+
     private func installTap(capturePointerMotion: Bool) {
         AttachedHIDScroll.prepare()
         let mask = Self.eventMask(capturePointerMotion: capturePointerMotion)
         let context = Unmanaged.passUnretained(self).toOpaque()
         guard
             let port = CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .headInsertEventTap,
+                tap: .cgSessionEventTap, place: Self.tapPlacement,
                 options: .defaultTap, eventsOfInterest: mask,
                 callback: { _, type, event, context in
                     guard let context else { return Unmanaged.passUnretained(event) }
