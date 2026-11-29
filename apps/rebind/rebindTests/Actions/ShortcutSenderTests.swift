@@ -20,4 +20,8 @@ struct ShortcutSenderTests {
     @Test func unsupportedOutputProducesNoEvents() {
         #expect(ShortcutSender.events(for: KeyboardShortcut(keyCode: 57, modifiers: [])) == nil)
     }
+
+    @Test func syntheticOutputPostsAfterSessionEventTaps() {
+        #expect(ShortcutSender.postTapLocation == .cgAnnotatedSessionEventTap)
+    }
 }

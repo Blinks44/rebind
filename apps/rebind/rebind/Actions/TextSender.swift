@@ -7,7 +7,7 @@ nonisolated enum TextSender {
 
     static func perform(
         _ text: String, canPerform: () -> Bool,
-        post: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }
+        post: (CGEvent) -> Void = { $0.post(tap: ShortcutSender.postTapLocation) }
     ) -> WindowActionResult {
         guard canPerform() else { return .cancelled }
         guard TextSnippet.isValid(text), let source = CGEventSource(stateID: .privateState) else { return .unavailable }
