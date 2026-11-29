@@ -12,6 +12,8 @@ nonisolated enum MouseClickSender {
         if let lines = action.scrollLines {
             guard let event = scrollEvent(lines) else { return .unavailable }
             guard canPerform() else { return .cancelled }
+            // Pointer/scroll events must enter at .cgSessionEventTap so WindowServer
+            // hit-tests the pointer location and annotates the target window/PID.
             post(event, .cgSessionEventTap)
             return .performed
         }

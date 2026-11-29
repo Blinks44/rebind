@@ -2,6 +2,11 @@
 
 Notable changes to Rebind. Versions follow the app version shown in **About Rebind**.
 
+## 1.4.1: 2026-11-29
+
+- Fixed recording and triggering shortcuts modified by external modifier remappers such as Hyperkey, regardless of launch order.
+- Synthetic keyboard shortcuts and inserted text now bypass session-level modifier remappers so held keys like Hyperkey's Caps Lock do not alter the output shortcut.
+
 ## 1.4.0: 2026-11-25
 
 - Magic Mouse: added two-finger physical click and three-finger vertical scrolling.

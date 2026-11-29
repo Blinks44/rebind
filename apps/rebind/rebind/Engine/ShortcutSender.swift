@@ -7,6 +7,9 @@ import Dispatch
 nonisolated enum ShortcutSender {
     // Only our events carry this tag. Other apps' synthetic input remains eligible.
     static let eventTag: Int64 = 0x5245_4249_4E44_3031
+    /// Post downstream of `.cgSessionEventTap` so head-inserted modifier remappers (such as
+    /// Hyperkey) do not rewrite our synthetic output flags while the trigger key is still held.
+    static let postTapLocation: CGEventTapLocation = .cgAnnotatedSessionEventTap
 
     static func events(for shortcut: KeyboardShortcut) -> [CGEvent]? {
         guard shortcut.isSupported,
@@ -28,7 +31,7 @@ nonisolated enum ShortcutSender {
     /// One half of a held key or modifier. The pair is balanced by the mailbox, which always
     /// issues a release for a press it handed out.
     static func postHeldKey(_ command: HeldKeyCommand) {
-        for event in heldKeyEvents(command) { event.post(tap: .cgSessionEventTap) }
+        for event in heldKeyEvents(command) { event.post(tap: postTapLocation) }
     }
 
     static func heldKeyEvents(
@@ -159,7 +162,7 @@ nonisolated enum ShortcutSender {
 
     static func send(_ shortcut: KeyboardShortcut) -> Bool {
         guard let events = events(for: shortcut) else { return false }
-        for event in events { event.post(tap: .cgSessionEventTap) }
+        for event in events { event.post(tap: postTapLocation) }
         // Quartz has no delivery acknowledgement; protected targets need manual validation.
         return true
     }
