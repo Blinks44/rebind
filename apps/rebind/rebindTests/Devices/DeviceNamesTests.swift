@@ -73,6 +73,102 @@ struct DeviceClassificationTests {
         #expect(MouseHardware.batteryKind(page: 0x0C, usage: 1) == nil)
         #expect(MouseHardware.batteryKind(page: 0xFF00, usage: 1) == nil)
     }
+
+    @Test func bluetoothLogitechCompositeMouseWithKeyboardPrimaryUsageIsClassifiedAsMouse() {
+        let mxMaster2SBLE = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 6,
+            usages: [.init(page: 1, usage: 6), .init(page: 1, usage: 2), .init(page: 0xFF43, usage: 0x0202)],
+            builtIn: false, vendorID: 0x046D, interfaceNumber: nil, interfaceProtocol: nil)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [mxMaster2SBLE], hasHIDPP: true) == 0)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [mxMaster2SBLE], hasHIDPP: false) == 0)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [mxMaster2SBLE], hasHIDPP: true, knownLogitechKeyboards: [false]) == 0)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [mxMaster2SBLE], hasHIDPP: true, knownLogitechKeyboards: [true]) == nil)
+    }
+
+    @Test func usbKeyboardWithSecondaryMouseInterfaceIsNotClassifiedAsMouse() {
+        let bootKeyboard = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 6, usages: [.init(page: 1, usage: 6)],
+            builtIn: false, vendorID: 0x19F5, interfaceNumber: 0, interfaceProtocol: 1)
+        let mouseKeys = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 2,
+            usages: [.init(page: 1, usage: 2), .init(page: 0x0C, usage: 1)],
+            builtIn: false, vendorID: 0x19F5, interfaceNumber: 1, interfaceProtocol: 0)
+        let bootMouseKeys = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 2, usages: [.init(page: 1, usage: 2)],
+            builtIn: false, vendorID: 0x1532, interfaceNumber: 2, interfaceProtocol: 2)
+
+        // Order of HID matching callbacks is nondeterministic; keyboard must win in both orders.
+        #expect(MouseHardware.pointerInterfaceIndex(in: [bootKeyboard, mouseKeys], hasHIDPP: false) == nil)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [mouseKeys, bootKeyboard], hasHIDPP: false) == nil)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [bootMouseKeys, bootKeyboard], hasHIDPP: false) == nil)
+        #expect(MouseHardware.accessoryInputIndex(in: [mouseKeys, bootKeyboard]) == 1)
+        #expect(MouseHardware.accessoryInputIndex(in: [bootKeyboard, mouseKeys]) == 0)
+
+        // Non-Logitech single-endpoint QMK keyboard with shared mouse keys stays a keyboard.
+        let sharedQMK = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 6,
+            usages: [.init(page: 1, usage: 6), .init(page: 1, usage: 2)],
+            builtIn: false, vendorID: 0xFEED, interfaceNumber: 0, interfaceProtocol: 1)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [sharedQMK], hasHIDPP: false) == nil)
+    }
+
+    @Test func gamingMiceWithMacroKeyboardInterfacesRemainMice() {
+        let razerMouse = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 2, usages: [.init(page: 1, usage: 2)],
+            builtIn: false, vendorID: 0x1532, interfaceNumber: 0, interfaceProtocol: 2)
+        let razerMacros = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 6, usages: [.init(page: 1, usage: 6)],
+            builtIn: false, vendorID: 0x1532, interfaceNumber: 2, interfaceProtocol: 1)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [razerMacros, razerMouse], hasHIDPP: false) == 1)
+
+        let rivalControl = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 0xFFC0, primaryUsage: 1, usages: [.init(page: 0xFFC0, usage: 1)],
+            builtIn: false, vendorID: 0x1038, interfaceNumber: 0, interfaceProtocol: 0)
+        let rivalMouse = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 2, usages: [.init(page: 1, usage: 2)],
+            builtIn: false, vendorID: 0x1038, interfaceNumber: 1, interfaceProtocol: 2)
+        let rivalMacros = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 6, usages: [.init(page: 1, usage: 6)],
+            builtIn: false, vendorID: 0x1038, interfaceNumber: 2, interfaceProtocol: 1)
+        #expect(MouseHardware.pointerInterfaceIndex(in: [rivalMacros, rivalControl, rivalMouse], hasHIDPP: false) == 2)
+    }
+
+    @Test func logitechReceiverDefersToHIDPPKindsDespiteKeyboardOnInterfaceZero() {
+        let receiverKeyboard = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 6, usages: [.init(page: 1, usage: 6)],
+            builtIn: false, vendorID: 0x046D, interfaceNumber: 0, interfaceProtocol: 1)
+        let receiverMouse = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 1, primaryUsage: 2, usages: [.init(page: 1, usage: 2)],
+            builtIn: false, vendorID: 0x046D, interfaceNumber: 1, interfaceProtocol: 2)
+        let receiverHIDPP = MouseHardware.HIDInterfaceInfo(
+            primaryUsagePage: 0xFF00, primaryUsage: 1, usages: [.init(page: 0xFF00, usage: 1)],
+            builtIn: false, vendorID: 0x046D, interfaceNumber: 2, interfaceProtocol: 0)
+        let receiver = [receiverKeyboard, receiverMouse, receiverHIDPP]
+
+        #expect(MouseHardware.pointerInterfaceIndex(in: receiver, hasHIDPP: true) == 1)
+        #expect(MouseHardware.pointerInterfaceIndex(in: receiver, hasHIDPP: true, knownLogitechKeyboards: [false, true]) == 1)
+        #expect(MouseHardware.pointerInterfaceIndex(in: receiver, hasHIDPP: true, knownLogitechKeyboards: [true]) == nil)
+    }
+
+    @Test func directHIDPPNotificationsAcceptBothDirectReplyIndices() {
+        #expect(MouseHardware.matchesHIDPPDeviceIndex(0xFF, slot: nil))
+        #expect(MouseHardware.matchesHIDPPDeviceIndex(0x00, slot: nil))
+        #expect(MouseHardware.matchesHIDPPDeviceIndex(0x01, slot: nil) == false)
+        #expect(MouseHardware.matchesHIDPPDeviceIndex(0x02, slot: 2))
+        #expect(MouseHardware.matchesHIDPPDeviceIndex(0xFF, slot: 2) == false)
+        #expect(MouseHardware.matchesHIDPPDeviceIndex(0x00, slot: 2) == false)
+    }
+
+    @Test func bluetoothBatteryDoesNotDuplicateDirectHIDPPDeviceWithDifferentProductName() {
+        let bleMouse = DeviceBattery(id: "bt-1", name: "MX Master 2S", kind: .keyboard, percentage: 50, isCharging: false)
+        let bleKeyboard = DeviceBattery(id: "bt-2", name: "Keychron K2", kind: .keyboard, percentage: 80, isCharging: false)
+        let inputs = [
+            ConnectedAccessory(id: "service-1#direct", name: "Wireless Mouse MX Master 2S", kind: .mouse, vendorID: 0x046D)
+        ]
+        let filtered = MouseHardware.bluetoothBatteries(
+            [bleMouse, bleKeyboard], matching: inputs, excludingNames: ["MX Master 2S"])
+        #expect(filtered == [bleKeyboard])
+    }
 }
 
 @MainActor struct DeviceNameSaveTests {
