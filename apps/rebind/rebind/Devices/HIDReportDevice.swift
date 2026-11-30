@@ -54,22 +54,26 @@ nonisolated final class HIDReportDevice: HIDPPDeviceIO, @unchecked Sendable {
     private let closed = Mutex(false)
 
     init?(_ device: IOHIDDevice, receivesHIDPP: Bool = true) {
-        let input = IOHIDDeviceGetProperty(device, kIOHIDMaxInputReportSizeKey as CFString) as? Int ?? 0
+        let service = IOHIDDeviceGetService(device)
+        // Use an independent IOHIDDevice so scheduling and closing never interfere with
+        // IOHIDManager or PeripheralBatteryReader sharing the same physical service.
+        let target = (service != 0 ? IOHIDDeviceCreate(kCFAllocatorDefault, service) : nil) ?? device
+        let input = IOHIDDeviceGetProperty(target, kIOHIDMaxInputReportSizeKey as CFString) as? Int ?? 0
         guard (0...4096).contains(input) else { return nil }
-        guard IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess else { return nil }
-        self.device = device
+        guard IOHIDDeviceOpen(target, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess else { return nil }
+        self.device = target
         self.receivesHIDPP = receivesHIDPP
-        maxOutputReportSize = IOHIDDeviceGetProperty(device, kIOHIDMaxOutputReportSizeKey as CFString) as? Int
+        maxOutputReportSize = IOHIDDeviceGetProperty(target, kIOHIDMaxOutputReportSizeKey as CFString) as? Int
         bufferLength = max(input, HIDPPConstants.longReportLength)
         buffer = .allocate(capacity: bufferLength)
         let context = Unmanaged.passRetained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(
-            device, buffer, bufferLength,
+            target, buffer, bufferLength,
             { context, _, _, _, _, report, length in
                 guard let context else { return }
                 Unmanaged<HIDReportDevice>.fromOpaque(context).takeUnretainedValue().receive(report, length: length)
             }, context)
-        IOHIDDeviceScheduleWithRunLoop(device, HIDReportThread.runLoop, CFRunLoopMode.defaultMode.rawValue)
+        IOHIDDeviceScheduleWithRunLoop(target, HIDReportThread.runLoop, CFRunLoopMode.defaultMode.rawValue)
     }
 
     /// Ends report delivery on the report thread, then releases the device and this object.

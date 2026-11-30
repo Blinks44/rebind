@@ -2,6 +2,13 @@
 
 Notable changes to Rebind. Versions follow the app version shown in **About Rebind**.
 
+## 1.4.2: 2026-11-30
+
+- Fixed Bluetooth Logitech mice such as MX Master 2S showing up as keyboards instead of mice and missing SmartShift, DPI and gesture button controls.
+- Fixed Bluetooth mouse controls stopping after turning the mouse off and on or waking the Mac from sleep.
+- Fixed keyboards with virtual mouse keys (such as NuPhy and Keychron) appearing as mice in Devices.
+- Fixed battery readings for composite Bluetooth devices so they stay attached to the right device card.
+
 ## 1.4.1: 2026-11-29
 
 - Fixed recording and triggering shortcuts modified by external modifier remappers such as Hyperkey, regardless of launch order.

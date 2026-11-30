@@ -4,13 +4,20 @@ import Foundation
 /// USB HID 1.11 short-item format; this reader limits descriptors to 4 KiB.
 nonisolated enum HIDReportMap {
     static func inputKind(_ data: Data) -> DeviceBattery.Kind? {
+        guard let kinds = inputKinds(data) else { return nil }
+        if kinds.contains(.trackpad) { return .trackpad }
+        if kinds.contains(.mouse) { return .mouse }
+        return kinds.first
+    }
+
+    static func inputKinds(_ data: Data) -> Set<DeviceBattery.Kind>? {
         guard !data.isEmpty, data.count <= 4096 else { return nil }
         let bytes = [UInt8](data)
         var offset = 0
         var page: UInt32 = 0
         var pages: [UInt32] = []
         var usage: UInt32?
-        var found: DeviceBattery.Kind?
+        var found: Set<DeviceBattery.Kind> = []
         var depth = 0
         while offset < bytes.count {
             let prefix = bytes[offset]
@@ -49,9 +56,10 @@ nonisolated enum HIDReportMap {
                 if tag == 10 {
                     depth += 1
                     guard depth <= 32 else { return nil }
-                    if value == 1, let usage {
+                    if value == 1, let usage,
                         let kind = MouseHardware.batteryKind(page: Int(usage >> 16), usage: Int(usage & 0xFFFF))
-                        if kind == .trackpad || found == nil { found = kind }
+                    {
+                        found.insert(kind)
                     }
                 } else if tag == 12 {
                     guard depth > 0 else { return nil }
@@ -60,6 +68,6 @@ nonisolated enum HIDReportMap {
                 usage = nil
             }
         }
-        return depth == 0 && pages.isEmpty ? found : nil
+        return depth == 0 && pages.isEmpty && !found.isEmpty ? found : nil
     }
 }

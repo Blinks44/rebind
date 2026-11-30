@@ -23,6 +23,29 @@ nonisolated struct LogitechDeviceState: Equatable, Sendable {
     var hasOnboardProfiles = false
 
     var hasSettings: Bool { wheelMode != nil || dpi != nil || highResolutionWheel != nil || hasGestureButton }
+
+    /// Preserves previously known settings for the same device when a transient read misses one or more features.
+    func merging(previous: LogitechDeviceState?) -> LogitechDeviceState {
+        guard let previous, previous.isKeyboard == isKeyboard,
+            previous.name == nil || name == nil || previous.name == name
+        else { return self }
+        var merged = self
+        if merged.name == nil { merged.name = previous.name }
+        if merged.wheelMode == nil {
+            merged.wheelMode = previous.wheelMode
+            merged.smartShiftSensitivity = previous.smartShiftSensitivity
+        }
+        if merged.dpi == nil { merged.dpi = previous.dpi }
+        if merged.supportedDPI.isEmpty { merged.supportedDPI = previous.supportedDPI }
+        if merged.highResolutionWheel == nil { merged.highResolutionWheel = previous.highResolutionWheel }
+        if !merged.hasGestureButton { merged.hasGestureButton = previous.hasGestureButton }
+        if !merged.hasOnboardProfiles { merged.hasOnboardProfiles = previous.hasOnboardProfiles }
+        if merged.batteryPercentage == nil {
+            merged.batteryPercentage = previous.batteryPercentage
+            merged.batteryCharging = previous.batteryCharging
+        }
+        return merged
+    }
 }
 
 /// One HID++ 2.0 mouse or keyboard, directly connected (Bluetooth, USB cable) or behind a receiver slot.
@@ -31,6 +54,8 @@ nonisolated struct LogitechDeviceState: Equatable, Sendable {
 nonisolated final class LogitechDevice: @unchecked Sendable {
     let slot: UInt8?
     let isKeyboard: Bool
+    /// True when one or more feature-table lookups timed out instead of returning an explicit 0x00 unsupported reply.
+    let hasIncompleteDiscovery: Bool
     private let transport: HIDPPTransport
     /// Read once: it never changes while the device stays at this address, and reading it
     /// takes several requests.
@@ -43,10 +68,11 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
     private let onboardProfiles: OnboardProfiles?
     let lighting: KeyboardLighting?
     /// Asks the mouse about every control, one request each, so it waits until the stored
-    /// pointer speed has been written.
+    /// pointer speed has been written. Timeouts stay uncached so a retry can discover the button.
     private var canDivertGestureButton: Bool {
+        guard let controls else { return false }
         if let known = gestureButtonSupport.withLock({ $0 }) { return known }
-        let found = controls?.canDivert(ReprogControls.gestureButton) ?? false
+        guard let found = controls.canDivertStatus(ReprogControls.gestureButton) else { return false }
         gestureButtonSupport.withLock { $0 = found }
         return found
     }
@@ -80,28 +106,38 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
         let isKeyboard = kind == .keyboard
         self.isKeyboard = isKeyboard
         let resolvedName = name?.name()
+        var hadDiscoveryTimeout = false
+        func lookupFeature(_ feature: HIDPPFeatureID) -> UInt8? {
+            guard let response = transport.request(featureIndex: 0x00, function: 0x00, parameters: feature.bytes),
+                let index = response.payload.first
+            else {
+                hadDiscoveryTimeout = true
+                return nil
+            }
+            return index == 0 ? nil : index
+        }
         // The first battery feature the device has, from the exact percentage to the voltage.
         let batterySources: [(HIDPPFeatureID, Battery.Source)] = [
             (.unifiedBattery, .unified), (.batteryStatus, .status), (.batteryVoltage, .voltage), (.adcMeasurement, .adcMeasurement),
         ]
         var foundBattery: Battery?
         for (feature, source) in batterySources {
-            if let index = transport.featureIndex(for: feature) {
+            if let index = lookupFeature(feature) {
                 foundBattery = Battery(transport: transport, featureIndex: index, source: source)
                 break
             }
         }
         battery = foundBattery
-        if let rgb = transport.featureIndex(for: .rgbEffects) {
+        if let rgb = lookupFeature(.rgbEffects) {
             lighting = KeyboardLighting(
-                transport: transport, brightnessIndex: transport.featureIndex(for: .brightnessControl), rgbIndex: rgb,
+                transport: transport, brightnessIndex: lookupFeature(.brightnessControl), rgbIndex: rgb,
                 ownership: lightingOwnership, slot: slot ?? HIDPPConstants.receiverIndex,
                 isExperimental: !KeyboardLighting.supportsDevice(named: resolvedName))
         } else {
             lighting = nil
         }
         // Keyboard key lists, diversion and onboard profile mode remain untouched.
-        let mouseFeature = { (feature: HIDPPFeatureID) in isKeyboard ? nil : transport.featureIndex(for: feature) }
+        let mouseFeature = { (feature: HIDPPFeatureID) in isKeyboard ? nil : lookupFeature(feature) }
         if let index = mouseFeature(.smartShiftEnhanced) {
             smartShift = SmartShift(transport: transport, featureIndex: index, isEnhanced: true)
         } else if let index = mouseFeature(.smartShift) {
@@ -118,6 +154,7 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
         guard isKeyboard ? (battery != nil || lighting != nil) : (nameIndex != nil || smartShift != nil || adjustableDPI != nil) else {
             return nil
         }
+        self.hasIncompleteDiscovery = hadDiscoveryTimeout
         self.slot = slot
         self.gestureOwnership = gestureOwnership
         self.transport = transport
@@ -126,6 +163,16 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
 
     /// A gaming mouse with onboard profiles, which G HUB manages while it runs.
     var hasOnboardProfiles: Bool { onboardProfiles != nil }
+
+    /// True when discovery timed out on a feature lookup or a known mouse feature failed to answer `read()`.
+    func hasIncompleteRead(in state: LogitechDeviceState) -> Bool {
+        if hasIncompleteDiscovery { return true }
+        guard !isKeyboard else { return false }
+        return (smartShift != nil && state.wheelMode == nil)
+            || (adjustableDPI != nil && (state.dpi == nil || state.supportedDPI.isEmpty))
+            || (hiResWheel != nil && state.highResolutionWheel == nil)
+            || (controls != nil && gestureButtonSupport.withLock({ $0 }) == nil)
+    }
 
     func read() -> LogitechDeviceState {
         var state = LogitechDeviceState(name: name, isKeyboard: isKeyboard)

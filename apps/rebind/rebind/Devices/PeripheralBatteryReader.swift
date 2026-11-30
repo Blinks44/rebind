@@ -59,22 +59,28 @@ nonisolated final class PeripheralBatteryReader: @unchecked Sendable {
         return PeripheralBatteryReading(percentage: percentage)
     }
 
+    private static func independentDevice(for device: IOHIDDevice) -> IOHIDDevice {
+        let service = IOHIDDeviceGetService(device)
+        return (service != 0 ? IOHIDDeviceCreate(kCFAllocatorDefault, service) : nil) ?? device
+    }
+
     private static func standardHIDReading(_ device: IOHIDDevice) -> PeripheralBatteryReading? {
+        let target = independentDevice(for: device)
         let matching: [String: Int] = [
             kIOHIDElementUsagePageKey: kHIDPage_GenericDeviceControls,
             kIOHIDElementUsageKey: kHIDUsage_GenDevControls_BatteryStrength,
         ]
-        guard let elements = IOHIDDeviceCopyMatchingElements(device, matching as CFDictionary, 0) as? [IOHIDElement],
-            !elements.isEmpty, IOHIDDeviceOpen(device, 0) == kIOReturnSuccess
+        guard let elements = IOHIDDeviceCopyMatchingElements(target, matching as CFDictionary, 0) as? [IOHIDElement],
+            !elements.isEmpty, IOHIDDeviceOpen(target, 0) == kIOReturnSuccess
         else { return nil }
-        defer { IOHIDDeviceClose(device, 0) }
+        defer { IOHIDDeviceClose(target, 0) }
         for element in elements
         where IOHIDElementGetType(element) == kIOHIDElementTypeFeature
             || IOHIDElementGetType(element) == kIOHIDElementTypeInput_Misc
         {
             let storage = UnsafeMutablePointer<Unmanaged<IOHIDValue>>.allocate(capacity: 1)
             defer { storage.deallocate() }
-            guard IOHIDDeviceGetValue(device, element, storage) == kIOReturnSuccess else { continue }
+            guard IOHIDDeviceGetValue(target, element, storage) == kIOReturnSuccess else { continue }
             let value = storage.pointee.takeUnretainedValue()
             // Input elements can contain an uninitialized cached zero before the first report.
             if IOHIDElementGetType(element) != kIOHIDElementTypeFeature, IOHIDValueGetTimeStamp(value) == 0 { continue }
@@ -89,13 +95,14 @@ nonisolated final class PeripheralBatteryReader: @unchecked Sendable {
     }
 
     private static func razerReading(_ device: IOHIDDevice, transaction: UInt8) -> PeripheralBatteryReading? {
-        guard IOHIDDeviceOpen(device, 0) == kIOReturnSuccess else { return nil }
-        defer { IOHIDDeviceClose(device, 0) }
+        let target = independentDevice(for: device)
+        guard IOHIDDeviceOpen(target, 0) == kIOReturnSuccess else { return nil }
+        defer { IOHIDDeviceClose(target, 0) }
         func query(charging: Bool) -> UInt8? {
             let request = VendorBatteryProtocol.razerRequest(transaction: transaction, charging: charging)
             let sent = request.withUnsafeBufferPointer { bytes in
                 guard let base = bytes.baseAddress else { return kIOReturnBadArgument }
-                return IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, 0, base, bytes.count)
+                return IOHIDDeviceSetReport(target, kIOHIDReportTypeFeature, 0, base, bytes.count)
             }
             guard sent == kIOReturnSuccess else { return nil }
             // The firmware processes the read request between SET_REPORT and GET_REPORT.
@@ -105,7 +112,7 @@ nonisolated final class PeripheralBatteryReader: @unchecked Sendable {
             var count = response.count
             let received = response.withUnsafeMutableBufferPointer { bytes in
                 guard let base = bytes.baseAddress else { return kIOReturnBadArgument }
-                return IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, 0, base, &count)
+                return IOHIDDeviceGetReport(target, kIOHIDReportTypeFeature, 0, base, &count)
             }
             guard received == kIOReturnSuccess, count == 90 else { return nil }
             return VendorBatteryProtocol.razerValue(response, transaction: transaction, charging: charging)

@@ -21,6 +21,7 @@ import Observation
     private final class Read {
         let peripheral: CBPeripheral
         var kind: DeviceBattery.Kind?
+        var kinds: Set<DeviceBattery.Kind>?
         var level: CBCharacteristic?
         var readingLevel = false
         var timeout: Task<Void, Never>?
@@ -64,6 +65,10 @@ import Observation
         guard let central, central.state == .poweredOn, authorization == .allowedAlways else { return }
         let connected = central.retrieveConnectedPeripherals(withServices: [Self.hid])
         let ids = Set(connected.map(\.identifier))
+        // CoreBluetooth may not fire didDisconnectPeripheral after cancelling a pending connect.
+        disconnecting = disconnecting.filter { id in
+            connected.contains { $0.identifier == id && $0.state != .disconnected }
+        }
         cached = cached.filter { ids.contains($0.key) }
         for id in Array(reads.keys) where !ids.contains(id) { finish(id) }
         publish()
@@ -153,13 +158,14 @@ import Observation
             return
         }
         if characteristic.uuid == Self.reportMap {
-            guard let kind = HIDReportMap.inputKind(data) else {
+            guard let kinds = HIDReportMap.inputKinds(data), let kind = HIDReportMap.inputKind(data) else {
                 cached[peripheral.identifier] = nil
                 finish(peripheral.identifier)
                 publish()
                 return
             }
             read.kind = kind
+            read.kinds = kinds
             readLevelIfIdentified(read)
         } else if characteristic.uuid == Self.level {
             guard let kind = read.kind, data.count == 1, let level = data.first, level <= 100,
@@ -170,7 +176,7 @@ import Observation
             }
             cached[peripheral.identifier] = DeviceBattery(
                 id: "ble-\(peripheral.identifier)", name: name, kind: kind,
-                percentage: Int(level), isCharging: false)
+                percentage: Int(level), isCharging: false, reportedKinds: read.kinds)
             finish(peripheral.identifier)
             publish()
         }
@@ -188,7 +194,7 @@ import Observation
         read.peripheral.delegate = nil
         // Removes only this app's GATT connection; other clients (including macOS HID) retain theirs.
         if let central, read.peripheral.state != .disconnected {
-            disconnecting.insert(id)
+            if read.peripheral.state == .connected { disconnecting.insert(id) }
             central.cancelPeripheralConnection(read.peripheral)
         }
     }

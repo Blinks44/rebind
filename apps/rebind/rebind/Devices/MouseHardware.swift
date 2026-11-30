@@ -29,6 +29,8 @@ nonisolated struct DeviceBattery: Identifiable, Equatable, Sendable {
     var percentage: Int
     var isCharging: Bool
     var vendorID: Int = 0
+    /// All input collections declared by a composite BLE HID Report Map, if known.
+    var reportedKinds: Set<Kind>? = nil
 
     var deviceKey: String { MouseHardwareSettings.deviceKey(vendorID: vendorID, name: name) }
 }
@@ -73,6 +75,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     }
     @ObservationIgnored private var logitechBatteries: [String: [DeviceBattery]] = [:]
     @ObservationIgnored private var batteryTimer: Timer?
+    @ObservationIgnored private var wakeRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var manager: IOHIDManager?
     @ObservationIgnored private var discoveryAvailable = false
     @ObservationIgnored private var devices: [String: [IOHIDDevice]] = [:]
@@ -103,22 +106,29 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     private final class Session {
         let id = UUID()
         let io: HIDReportDevice
+        let endpoint: IOHIDDevice
+        let endpointEntryID: UInt64
         let queue: DispatchQueue
         let writeAccess = DeviceWriteAccess()
         let gestureOwnership = GestureButtonOwnership()
         let lightingOwnership = KeyboardLightingOwnership()
         var pendingLighting: [String: (KeyboardLightingSettings, @MainActor (Bool) -> Void)] = [:]
         var mice: [LogitechDevice] = []
+        var states: [UInt8?: LogitechDeviceState] = [:]
         var probed = false
         var isProbing = false
         var needsProbe = false
+        var directProbeRetries = 0
+        var probeRetryTask: Task<Void, Never>?
         /// The receiver slot that just reported a connection, asked first by the next probe.
         var firstSlot: UInt8?
         var isReadingBattery = false
         var applying: Set<String> = []
         var pendingSettings: [String: MouseHardwareSettings] = [:]
-        init(io: HIDReportDevice, location: String) {
+        init(io: HIDReportDevice, endpoint: IOHIDDevice, endpointEntryID: UInt64, location: String) {
             self.io = io
+            self.endpoint = endpoint
+            self.endpointEntryID = endpointEntryID
             queue = DispatchQueue(label: "Rebind HID++ \(location)", qos: .utility)
         }
     }
@@ -199,6 +209,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     }
 
     func stop() {
+        cancelWakeRefresh()
         gestureButtonInput.removeAll(changed: gestureButtonChanged)
         bluetoothBattery.stop()
         guard let manager else { return }
@@ -216,7 +227,11 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         self.manager = nil
         externalTrackpadConnected = nil
         discoveryAvailable = false
-        for session in sessions.values { session.io.close() }
+        for session in sessions.values {
+            session.probeRetryTask?.cancel()
+            session.probeRetryTask = nil
+            session.io.close()
+        }
         sessions = [:]
         devices = [:]
         connectedVendorsChanged([])
@@ -232,12 +247,35 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         batteries = []
     }
 
+    func cancelWakeRefresh() {
+        wakeRefreshTask?.cancel()
+        wakeRefreshTask = nil
+    }
+
+    /// Refreshes immediately after system wake and once more after Bluetooth links finish
+    /// re-enumerating, so devices whose HID interfaces settle shortly after wake still recover.
+    func handleWake() {
+        guard manager != nil else { return }
+        refresh()
+        wakeRefreshTask?.cancel()
+        wakeRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.wakeRefreshTask = nil
+            self.refresh()
+        }
+    }
+
     /// Reads every supported mouse again and writes its stored settings: when Devices opens,
     /// after a configuration restore and when a companion app quits. A mouse behind a receiver
     /// that wakes from sleep is not noticed; it keeps its own settings anyway.
     func refresh() {
         guard manager != nil else { return }
-        for (location, session) in sessions {
+        let existing = sessions.mapValues(\.id)
+        rebuild()
+        for (location, id) in existing {
+            guard let session = sessions[location], session.id == id else { continue }
+            session.directProbeRetries = 0
             session.writeAccess.invalidate()
             session.pendingSettings = [:]
             session.pendingLighting = [:]
@@ -249,13 +287,16 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// Writes new settings to every connected mouse of this model.
     func apply(_ settings: MouseHardwareSettings) {
         for (location, session) in sessions where session.probed {
+            var matched = false
             for mouse in mice
             where mouse.deviceKey == settings.deviceKey && mouse.hardware != nil
                 && mouse.id.hasPrefix(location + "#")
                 && canWrite(mouse.vendorID, mouse.hardware?.hasOnboardProfiles ?? false)
             {
+                matched = true
                 apply(settings, to: mouse, at: location, session: session)
             }
+            if matched { listen(to: session, at: location) }
         }
     }
 
@@ -364,33 +405,75 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     private func added(_ device: IOHIDDevice) {
         let location = Self.location(of: device)
         guard devices[location]?.contains(device) != true else { return }
+        // IOHIDManagerSetDeviceMatchingMultiple delivers one IOHIDDevice wrapper per matching
+        // dictionary for the same composite Bluetooth IOHIDUserDevice. Keep one handle per
+        // registry entry so disconnect empties the location cleanly.
+        let entryID = Self.registryEntryID(of: device)
+        if entryID != 0,
+            devices[location]?.contains(where: { Self.registryEntryID(of: $0) == entryID }) == true
+        {
+            return
+        }
         devices[location, default: []].append(device)
         scheduleRebuild()
     }
 
     private func removed(_ device: IOHIDDevice) {
-        // A device that is going away may no longer report the properties its location
-        // was derived from; find it where it was filed when it arrived.
-        guard let location = devices.first(where: { $0.value.contains(device) })?.key else { return }
-        devices[location]?.removeAll { $0 == device }
-        if devices[location]?.isEmpty == true {
-            devices[location] = nil
-            logitechBatteries[location] = nil
-            logitechAccessories[location] = nil
-            keyboardLighting = keyboardLighting.filter { !$0.key.hasPrefix(location + "#") }
-            lightingErrors = lightingErrors.filter { !$0.hasPrefix(location + "#") }
-            lightingApplying = lightingApplying.filter { !$0.hasPrefix(location + "#") }
-            batterySessions[location] = nil
-            peripheralBatteries[location] = nil
-            bluetoothBattery.refresh()
-            publishBatteries()
-            if let session = sessions.removeValue(forKey: location) {
-                gestureButtonInput.remove(connection: session.id, changed: gestureButtonChanged)
-                session.writeAccess.update(standard: false, gaming: false)
-                session.io.close()
-            }
+        // A device that is going away may no longer report the properties its location was
+        // derived from; find it where it was filed when it arrived. Match by IORegistryEntryID
+        // too: IOHIDManagerSetDeviceMatchingMultiple creates one wrapper per matching dictionary
+        // for a composite Bluetooth device, and IOHIDManager's removal callback can deliver only a
+        // sibling wrapper rather than the one retained in `devices`.
+        let entryID = Self.registryEntryID(of: device)
+        let matches: (IOHIDDevice) -> Bool = {
+            $0 == device || (entryID != 0 && Self.registryEntryID(of: $0) == entryID)
         }
+        guard let location = devices.first(where: { $0.value.contains(where: matches) })?.key else { return }
+        devices[location]?.removeAll(where: matches)
+        if let session = sessions[location],
+            session.endpoint == device || (entryID != 0 && session.endpointEntryID == entryID)
+        {
+            closeSession(at: location)
+        }
+        if devices[location]?.isEmpty == true { clearLocation(location) }
         scheduleRebuild()
+    }
+
+    private func clearLocation(_ location: String) {
+        devices[location] = nil
+        logitechBatteries[location] = nil
+        logitechAccessories[location] = nil
+        keyboardLighting = keyboardLighting.filter { !$0.key.hasPrefix(location + "#") }
+        lightingErrors = lightingErrors.filter { !$0.hasPrefix(location + "#") }
+        lightingApplying = lightingApplying.filter { !$0.hasPrefix(location + "#") }
+        batterySessions[location] = nil
+        peripheralBatteries[location] = nil
+        bluetoothBattery.refresh()
+        publishBatteries()
+        closeSession(at: location)
+    }
+
+    private func closeSession(at location: String) {
+        guard let session = sessions.removeValue(forKey: location) else { return }
+        session.probeRetryTask?.cancel()
+        session.probeRetryTask = nil
+        gestureButtonInput.remove(connection: session.id, changed: gestureButtonChanged)
+        session.writeAccess.update(standard: false, gaming: false)
+        session.io.close()
+    }
+
+    /// Drops terminated IOKit services and their sessions even if a removal callback was skipped
+    /// or arrived after a reconnected Bluetooth device with the same LocationID.
+    private func pruneDeadDevices() {
+        for location in Array(devices.keys) {
+            devices[location]?.removeAll { !Self.isAlive($0) }
+            if let session = sessions[location],
+                !Self.isAlive(session.endpoint) || devices[location]?.contains(session.endpoint) != true
+            {
+                closeSession(at: location)
+            }
+            if devices[location]?.isEmpty == true { clearLocation(location) }
+        }
     }
 
     /// Devices arrive one interface at a time; list them once the burst is over.
@@ -405,6 +488,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     }
 
     private func rebuild() {
+        pruneDeadDevices()
         connectedVendorsChanged(
             Set(
                 devices.values.joined().compactMap {
@@ -416,29 +500,34 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         var list: [ConnectedMouse] = []
         var accessories: [ConnectedAccessory] = []
         for (location, interfaces) in devices.sorted(by: { $0.key < $1.key }) {
-            let pointer = interfaces.first(where: Self.isMouse)
+            let descriptors = interfaces.map(Self.interfaceInfo)
             // A Logitech keyboard has no mouse interface but still reports its battery over HID++.
-            let vendorID = (pointer ?? interfaces.first).flatMap { Self.property($0, kIOHIDVendorIDKey) as Int? } ?? 0
+            let vendorID = descriptors.first(where: { $0.vendorID != 0 })?.vendorID ?? 0
             // Only mice, keyboards and their receivers: a Logitech headset has a vendor interface too,
             // and asking it for HID++ devices only kept the queue waiting for seconds.
             if sessions[location] == nil,
                 Self.allowsHIDPP(vendorID: vendorID, usages: interfaces.flatMap(Self.usagePairs)),
-                let endpoint = interfaces.first(where: Self.carriesHIDPP), let io = HIDReportDevice(endpoint)
+                let endpoint = interfaces.first(where: Self.carriesHIDPP),
+                let io = HIDReportDevice(endpoint)
             {
-                sessions[location] = Session(io: io, location: location)
+                sessions[location] = Session(
+                    io: io, endpoint: endpoint, endpointEntryID: Self.registryEntryID(of: endpoint), location: location)
                 probe(location)
             }
+            let pointerIndex = Self.pointerInterfaceIndex(
+                in: descriptors, hasHIDPP: sessions[location] != nil,
+                knownLogitechKeyboards: sessions[location]?.mice.map(\.isKeyboard))
+            let pointer = pointerIndex.map { interfaces[$0] }
             let inputs = interfaces.filter { Self.inputKind(of: $0) != nil }
-            if let input = pointer ?? inputs.first, let kind = Self.inputKind(of: input) {
+            let primaryInputIndex = pointerIndex ?? Self.accessoryInputIndex(in: descriptors)
+            if let primaryInputIndex,
+                let kind = pointerIndex != nil ? DeviceBattery.Kind.mouse : descriptors[primaryInputIndex].inputKind
+            {
+                let input = interfaces[primaryInputIndex]
                 let identity = ConnectedAccessory(
                     id: location, name: Self.property(input, kIOHIDProductKey) ?? "",
                     kind: kind, vendorID: vendorID)
-                let interfaceIDs = Set(
-                    interfaces.map { device -> UInt64 in
-                        var id: UInt64 = 0
-                        IORegistryEntryGetRegistryEntryID(IOHIDDeviceGetService(device), &id)
-                        return id
-                    })
+                let interfaceIDs = Set(interfaces.map(Self.registryEntryID))
                 if batterySessions[location]?.interfaceIDs != interfaceIDs {
                     let productID: Int = Self.property(input, kIOHIDProductIDKey) ?? 0
                     let isUSB = (Self.property(input, kIOHIDTransportKey) as String?) == kIOHIDTransportUSBValue
@@ -498,6 +587,8 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// and `firstSlot` (a mouse that just connected) is asked before the others.
     private func probe(_ location: String, firstSlot: UInt8? = nil) {
         guard let session = sessions[location] else { return }
+        session.probeRetryTask?.cancel()
+        session.probeRetryTask = nil
         session.writeAccess.update(standard: canWrite(0x046D, false), gaming: canWrite(0x046D, true))
         if let firstSlot { session.firstSlot = firstSlot }
         guard !session.isProbing else {
@@ -520,6 +611,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         session.queue.async { [weak self] in
             var found: [LogitechDevice] = []
             var states: [(UInt8?, LogitechDeviceState)] = []
+            var hadIncompleteProbe = false
             func settled(_ mouse: LogitechDevice) -> LogitechDeviceState {
                 let key = MouseHardwareSettings.deviceKey(vendorID: vendorID, name: mouse.name ?? fallbackName)
                 let gaming = mouse.hasOnboardProfiles
@@ -541,8 +633,10 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                 return state
             }
             if let direct = LogitechDevice(io: io, slot: nil, gestureOwnership: gestureOwnership, lightingOwnership: lightingOwnership) {
+                let state = settled(direct)
+                hadIncompleteProbe = direct.hasIncompleteRead(in: state)
                 found = [direct]
-                states = [(nil, settled(direct))]
+                states = [(nil, state)]
             } else if ReceiverNotifications.enable(on: io) != .silent {
                 // A receiver: it now reports devices that connect again, and its slots are asked.
                 for slot in slots {
@@ -556,8 +650,26 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                     states.append((slot, state))
                 }
             }
-            Task { @MainActor in self?.probed(location, io: io, found: found, states: states) }
+            Task { @MainActor in
+                self?.probed(location, io: io, found: found, states: states, hadIncompleteProbe: hadIncompleteProbe)
+            }
         }
+    }
+
+    nonisolated static let maxDirectBluetoothProbeRetries = 2
+
+    /// A direct Bluetooth HID++ device can appear in IOKit before its GATT link settles, causing
+    /// the first probe to get no answer or miss a feature lookup/read. Retry a bounded number of
+    /// times until discovery and reads complete.
+    nonisolated static func shouldRetryDirectBluetoothProbe(
+        isDirectBluetooth: Bool,
+        foundStates: [LogitechDeviceState],
+        hadIncompleteProbe: Bool,
+        retriesUsed: Int
+    ) -> Bool {
+        guard isDirectBluetooth, retriesUsed < maxDirectBluetoothProbeRetries else { return false }
+        if foundStates.isEmpty { return true }
+        return hadIncompleteProbe
     }
 
     /// Receiver slots 1–6, the one that just connected first.
@@ -568,7 +680,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
 
     private func probed(
         _ location: String, io: HIDReportDevice, found logitech: [LogitechDevice],
-        states: [(UInt8?, LogitechDeviceState)]
+        states: [(UInt8?, LogitechDeviceState)], hadIncompleteProbe: Bool
     ) {
         guard let session = sessions[location], session.io === io else { return }
         session.isProbing = false
@@ -582,14 +694,21 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         // and its card until the receiver reports it again or the receiver goes away.
         let answered = Set(logitech.map(\.slot))
         session.mice = logitech + session.mice.filter { !answered.contains($0.slot) }
-        session.probed = true
         for (slot, state) in states {
+            session.states[slot] = state.merging(previous: session.states[slot])
             let id = "\(location)#\(slot.map(String.init) ?? "direct")"
             keyboardLighting[id] = state.lighting
             if state.lightingWriteFailed { lightingErrors.insert(id) } else { lightingErrors.remove(id) }
         }
-        listen(to: io, at: location, mice: logitech, states: states)
-        let batteryOnly = devices[location]?.contains(where: Self.isMouse) != true
+        session.probed = true
+        listen(to: session, at: location, arming: logitech)
+        let interfaces = devices[location] ?? []
+        let descriptors = interfaces.map(Self.interfaceInfo)
+        let pointer = Self.pointerInterfaceIndex(
+            in: descriptors, hasHIDPP: true,
+            knownLogitechKeyboards: session.mice.map(\.isKeyboard)
+        ).map { interfaces[$0] }
+        let batteryOnly = pointer == nil
         let freshAccessories = states.filter { $0.1.isKeyboard || batteryOnly }.map { slot, state in
             ConnectedAccessory(
                 id: "\(location)#\(slot.map(String.init) ?? "direct")", name: state.name ?? "",
@@ -608,29 +727,61 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         let freshIDs = Set(fresh.map(\.id))
         logitechBatteries[location] = fresh + (logitechBatteries[location] ?? []).filter { !freshIDs.contains($0.id) }
         publishBatteries()
-        guard let pointer = devices[location]?.first(where: Self.isMouse) else { return }
-        let vendorID = Self.property(pointer, kIOHIDVendorIDKey) as Int? ?? 0
-        let name = Self.property(pointer, kIOHIDProductKey) ?? ""
-        let found = states.filter { !$0.1.isKeyboard }.map { slot, state in
-            ConnectedMouse(
-                id: "\(location)#\(slot.map(String.init) ?? "direct")", name: state.name ?? name,
-                manufacturer: Self.property(pointer, kIOHIDManufacturerKey),
-                transport: slot == nil ? Self.transport(of: pointer) : .receiver, vendorID: vendorID,
-                hardware: state.hasSettings ? state : nil)
+        if let pointer {
+            let vendorID = Self.property(pointer, kIOHIDVendorIDKey) as Int? ?? 0
+            let name = Self.property(pointer, kIOHIDProductKey) ?? ""
+            let previousHardware = Dictionary(
+                mice.filter { $0.id.hasPrefix(location + "#") }.compactMap { mouse in
+                    mouse.hardware.map { (mouse.id, $0) }
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let found = states.filter { !$0.1.isKeyboard }.map { slot, state in
+                let id = "\(location)#\(slot.map(String.init) ?? "direct")"
+                let merged = state.merging(previous: previousHardware[id])
+                return ConnectedMouse(
+                    id: id, name: merged.name ?? name,
+                    manufacturer: Self.property(pointer, kIOHIDManufacturerKey),
+                    transport: slot == nil ? Self.transport(of: pointer) : .receiver, vendorID: vendorID,
+                    hardware: merged.hasSettings ? merged : nil)
+            }
+            let foundIDs = Set(found.map(\.id))
+            let asleep = mice.filter { $0.id.hasPrefix(location + "#") && !foundIDs.contains($0.id) }
+            var list = mice.filter { $0.id != location && !$0.id.hasPrefix(location + "#") }
+            list +=
+                found.isEmpty && asleep.isEmpty && !states.contains(where: { $0.1.isKeyboard })
+                ? [
+                    ConnectedMouse(
+                        id: location, name: name, manufacturer: Self.property(pointer, kIOHIDManufacturerKey),
+                        transport: Self.transport(of: pointer), vendorID: vendorID)
+                ]
+                : found + asleep
+            list.sort { $0.id < $1.id }
+            if list != mice { mice = list }
         }
-        let foundIDs = Set(found.map(\.id))
-        let asleep = mice.filter { $0.id.hasPrefix(location + "#") && !foundIDs.contains($0.id) }
-        var list = mice.filter { $0.id != location && !$0.id.hasPrefix(location + "#") }
-        list +=
-            found.isEmpty && asleep.isEmpty && !states.contains(where: { $0.1.isKeyboard })
-            ? [
-                ConnectedMouse(
-                    id: location, name: name, manufacturer: Self.property(pointer, kIOHIDManufacturerKey),
-                    transport: Self.transport(of: pointer), vendorID: vendorID)
-            ]
-            : found + asleep
-        list.sort { $0.id < $1.id }
-        if list != mice { mice = list }
+        let isDirectBluetooth =
+            Self.transport(of: session.endpoint) == .bluetooth
+            && !logitech.contains(where: { $0.slot != nil })
+        if !session.needsProbe,
+            Self.shouldRetryDirectBluetoothProbe(
+                isDirectBluetooth: isDirectBluetooth,
+                foundStates: states.map(\.1),
+                hadIncompleteProbe: hadIncompleteProbe,
+                retriesUsed: session.directProbeRetries
+            )
+        {
+            session.directProbeRetries += 1
+            let delay = TimeInterval(session.directProbeRetries) * 1.5
+            session.probeRetryTask?.cancel()
+            session.probeRetryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.sessions[location]?.io === io else { return }
+                self.sessions[location]?.probeRetryTask = nil
+                self.probe(location)
+            }
+        } else if !hadIncompleteProbe && !states.isEmpty {
+            session.directProbeRetries = 0
+        }
         rebuild()
     }
 
@@ -729,22 +880,37 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         let inputs =
             mice.map(\.accessory)
             + logitechAccessories.sorted { $0.key < $1.key }.flatMap(\.value) + otherInputs
-        let bluetooth = Self.bluetoothBatteries(bluetoothBattery.batteries, matching: inputs)
+        // Direct Bluetooth/USB HID++ devices can report a firmware name (e.g. "Wireless Mouse MX Master 2S")
+        // that differs from the OS product name ("MX Master 2S"); do not emit a duplicate BLE/system battery.
+        let coveredNames = Set(
+            logitechBatteries.filter { !$0.value.isEmpty }.keys.flatMap { location -> [String] in
+                guard sessions[location]?.mice.contains(where: { $0.slot == nil }) == true else { return [] }
+                return (devices[location] ?? []).compactMap { Self.property($0, kIOHIDProductKey) as String? }
+            }
+        )
+        let bluetooth = Self.bluetoothBatteries(
+            bluetoothBattery.batteries, matching: inputs, excludingNames: coveredNames)
         let preferredIDs = Set(preferred.map(\.id))
         let combined = preferred + bluetooth.filter { !preferredIDs.contains($0.id) }
-        let names = Set(combined.map(\.name))
+        let names = Set(combined.map(\.name)).union(coveredNames)
         let list = combined + Self.systemBatteries().filter { !names.contains($0.name) }
         if list != batteries { batteries = list }
     }
 
     /// Match only a unique known input identity. Never attribute one BLE reading to two
     /// identically named devices; the existing alias key and card ID stay unchanged.
-    nonisolated static func bluetoothBatteries(_ batteries: [DeviceBattery], matching inputs: [ConnectedAccessory]) -> [DeviceBattery] {
+    nonisolated static func bluetoothBatteries(
+        _ batteries: [DeviceBattery], matching inputs: [ConnectedAccessory],
+        excludingNames: Set<String> = []
+    ) -> [DeviceBattery] {
         batteries.compactMap { battery in
             guard battery.kind != .other else { return nil }
-            let matches = inputs.filter { $0.name == battery.name && $0.kind == battery.kind }
+            let acceptedKinds = battery.reportedKinds ?? [battery.kind]
+            let matches = inputs.filter { $0.name == battery.name && acceptedKinds.contains($0.kind) }
             if matches.count > 1 { return nil }
-            guard let input = matches.first else { return battery }
+            guard let input = matches.first else {
+                return excludingNames.contains(battery.name) ? nil : battery
+            }
             let matched = DeviceBattery(
                 id: input.id, name: input.name, kind: input.kind, percentage: battery.percentage,
                 isCharging: battery.isCharging, vendorID: input.vendorID)
@@ -819,36 +985,35 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// Routes the mouse's own reports: gesture button presses of mice that divert it, and a
     /// receiver's notice that a mouse connected again, which needs the settings and the
     /// diversion once more (both reset when a mouse reconnects).
-    private func listen(
-        to io: HIDReportDevice, at location: String, mice logitech: [LogitechDevice],
-        states: [(UInt8?, LogitechDeviceState)]
-    ) {
+    private func listen(to session: Session, at location: String, arming: [LogitechDevice] = []) {
+        let io = session.io
+        guard sessions[location]?.io === io else { return }
         let stored = Dictionary(storedSettings().map { ($0.deviceKey, $0) }, uniquingKeysWith: { first, _ in first })
         let vendorID = mice.first { $0.id.hasPrefix(location + "#") }?.vendorID ?? 0x046D
-        let diverted: [(index: UInt8, feature: UInt8)] = zip(logitech, states).compactMap { mouse, entry in
-            let key = MouseHardwareSettings.deviceKey(vendorID: vendorID, name: entry.1.name ?? "")
-            guard entry.1.hasGestureButton, stored[key]?.usesGestureButton == true,
-                canWrite(vendorID, entry.1.hasOnboardProfiles),
+        let diverted: [(slot: UInt8?, index: UInt8, feature: UInt8)] = session.mice.compactMap { mouse in
+            guard let state = session.states[mouse.slot] else { return nil }
+            let key = MouseHardwareSettings.deviceKey(vendorID: vendorID, name: state.name ?? mouse.name ?? "")
+            guard state.hasGestureButton, stored[key]?.usesGestureButton == true,
+                canWrite(vendorID, state.hasOnboardProfiles),
                 let feature = mouse.controls?.featureIndex
             else { return nil }
-            return (mouse.slot ?? HIDPPConstants.receiverIndex, feature)
+            return (mouse.slot, mouse.slot ?? HIDPPConstants.receiverIndex, feature)
         }
-        let lightingFeatures = logitech.compactMap { keyboard -> (index: UInt8, feature: UInt8, id: String)? in
+        let lightingFeatures = session.mice.compactMap { keyboard -> (slot: UInt8?, feature: UInt8, id: String)? in
             guard let lighting = keyboard.lighting, let feature = lighting.brightnessFeature else { return nil }
             return (
-                keyboard.slot ?? HIDPPConstants.receiverIndex, feature,
+                keyboard.slot, feature,
                 "\(location)#\(keyboard.slot.map(String.init) ?? "direct")"
             )
         }
-        let rgbFeatures = logitech.compactMap { keyboard -> (index: UInt8, feature: UInt8, id: String)? in
+        let rgbFeatures = session.mice.compactMap { keyboard -> (slot: UInt8?, feature: UInt8, id: String)? in
             guard let lighting = keyboard.lighting else { return nil }
             return (
-                keyboard.slot ?? HIDPPConstants.receiverIndex, lighting.rgb.featureIndex,
+                keyboard.slot, lighting.rgb.featureIndex,
                 "\(location)#\(keyboard.slot.map(String.init) ?? "direct")"
             )
         }
         let changed = gestureButtonChanged
-        guard let session = sessions[location], session.io === io else { return }
         let input = gestureButtonInput
         let connection = session.id
         let generation = input.configure(connection: connection, indices: Set(diverted.map(\.index)), changed: changed)
@@ -865,7 +1030,8 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                 }
                 return
             }
-            for entry in rgbFeatures where report.count >= HIDPPConstants.shortReportLength && report[1] == entry.index {
+            for entry in rgbFeatures
+            where report.count >= HIDPPConstants.shortReportLength && Self.matchesHIDPPDeviceIndex(report[1], slot: entry.slot) {
                 guard let activity = RGBEffects.activity(in: report, featureIndex: entry.feature) else { continue }
                 Task { @MainActor in
                     guard let self, let io, let session = self.sessions[location], session.io === io,
@@ -896,7 +1062,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                 }
             }
             for entry in lightingFeatures
-            where report.count >= 6 && report[1] == entry.index
+            where report.count >= 6 && Self.matchesHIDPPDeviceIndex(report[1], slot: entry.slot)
                 && report[2] == entry.feature && report[3] == 0
             {
                 Task { @MainActor in
@@ -913,7 +1079,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                     }
                 }
             }
-            for entry in diverted where report[1] == entry.index {
+            for entry in diverted where Self.matchesHIDPPDeviceIndex(report[1], slot: entry.slot) {
                 guard let controls = ReprogControls.pressedControls(in: report, featureIndex: entry.feature) else { continue }
                 let down = controls.contains(ReprogControls.gestureButton)
                 input.receive(connection: connection, generation: generation, index: entry.index, down: down, changed: changed)
@@ -921,15 +1087,17 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         }
         // Applying preferences during discovery precedes this handler. Re-arm now so an
         // immediate native idle notification cannot disappear during startup/reconnect.
-        let access = session.writeAccess
-        let revision = access.revision
-        session.queue.async { [weak self] in
-            for keyboard in logitech {
-                if keyboard.lighting?.armIdleNotifications(canWrite: { access.allows(gaming: true, revision: revision) }) == false {
-                    let id = "\(location)#\(keyboard.slot.map(String.init) ?? "direct")"
-                    Task { @MainActor in
-                        guard let self, self.sessions[location]?.io === io else { return }
-                        self.lightingErrors.insert(id)
+        if !arming.isEmpty {
+            let access = session.writeAccess
+            let revision = access.revision
+            session.queue.async { [weak self] in
+                for keyboard in arming {
+                    if keyboard.lighting?.armIdleNotifications(canWrite: { access.allows(gaming: true, revision: revision) }) == false {
+                        let id = "\(location)#\(keyboard.slot.map(String.init) ?? "direct")"
+                        Task { @MainActor in
+                            guard let self, self.sessions[location]?.io === io else { return }
+                            self.lightingErrors.insert(id)
+                        }
                     }
                 }
             }
@@ -953,10 +1121,16 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// A read that got no answer (a mouse going to sleep or away) keeps the last known state;
     /// removal of the device clears it.
     private func update(id: String, state: LogitechDeviceState?) {
-        guard let state, state.hasSettings, let index = mice.firstIndex(where: { $0.id == id }),
-            mice[index].hardware != state
-        else { return }
-        mice[index].hardware = state
+        guard let state, let index = mice.firstIndex(where: { $0.id == id }) else { return }
+        let merged = state.merging(previous: mice[index].hardware)
+        if let location = id.split(separator: "#", maxSplits: 1).first.map(String.init),
+            let session = sessions[location]
+        {
+            let slot = Self.slot(of: id)
+            session.states[slot] = merged.merging(previous: session.states[slot])
+        }
+        guard merged.hasSettings, mice[index].hardware != merged else { return }
+        mice[index].hardware = merged
     }
 
     /// What a mouse should report once these settings are written.
@@ -964,6 +1138,9 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         guard var state else { return nil }
         if state.wheelMode != nil, let mode = LogitechDevice.mode(for: settings) {
             (state.wheelMode, state.smartShiftSensitivity) = LogitechDevice.settings(for: mode, sensitivity: state.smartShiftSensitivity)
+        }
+        if state.highResolutionWheel != nil, let enabled = settings.highResolutionWheel {
+            state.highResolutionWheel = enabled
         }
         if state.dpi != nil, let dpi = settings.dpi {
             state.dpi = state.supportedDPI.min { abs($0 - dpi) < abs($1 - dpi) } ?? dpi
@@ -981,12 +1158,21 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         IOHIDDeviceGetProperty(device, key as CFString) as? T
     }
 
+    private nonisolated static func registryEntryID(of device: IOHIDDevice) -> UInt64 {
+        var entry: UInt64 = 0
+        IORegistryEntryGetRegistryEntryID(IOHIDDeviceGetService(device), &entry)
+        return entry
+    }
+
+    private nonisolated static func isAlive(_ device: IOHIDDevice) -> Bool {
+        let service = IOHIDDeviceGetService(device)
+        return service == 0 || IORegistryEntryInPlane(service, kIOServicePlane) != 0
+    }
+
     /// Interfaces of one physical device share a location; a Bluetooth device has one interface.
     private nonisolated static func location(of device: IOHIDDevice) -> String {
         if let location: Int = property(device, kIOHIDLocationIDKey), location != 0 { return String(location, radix: 16) }
-        var entry: UInt64 = 0
-        IORegistryEntryGetRegistryEntryID(IOHIDDeviceGetService(device), &entry)
-        return "service-" + String(entry, radix: 16)
+        return "service-" + String(registryEntryID(of: device), radix: 16)
     }
 
     /// The registry IDs of a device and every service below it, such as its HID event service.
@@ -1009,18 +1195,135 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         return ids
     }
 
+    nonisolated struct HIDUsagePair: Equatable, Sendable {
+        let page: Int
+        let usage: Int
+    }
+
+    nonisolated struct HIDInterfaceInfo: Equatable, Sendable {
+        let primaryUsagePage: Int
+        let primaryUsage: Int
+        let usages: [HIDUsagePair]
+        let builtIn: Bool
+        let vendorID: Int
+        let interfaceNumber: Int?
+        let interfaceProtocol: Int?
+
+        var isDigitizer: Bool { usages.contains { $0.page == kHIDPage_Digitizer } }
+
+        var isExternalTrackpad: Bool {
+            !builtIn && usages.contains { $0.page == kHIDPage_Digitizer && $0.usage == kHIDUsage_Dig_TouchPad }
+        }
+
+        var isPrimaryMouse: Bool {
+            !builtIn && !isDigitizer
+                && primaryUsagePage == kHIDPage_GenericDesktop && primaryUsage == kHIDUsage_GD_Mouse
+        }
+
+        var declaresMouse: Bool {
+            !builtIn && !isDigitizer
+                && (isPrimaryMouse
+                    || usages.contains { $0.page == kHIDPage_GenericDesktop && $0.usage == kHIDUsage_GD_Mouse })
+        }
+
+        var isPrimaryKeyboard: Bool {
+            !builtIn && primaryUsagePage == kHIDPage_GenericDesktop && primaryUsage == kHIDUsage_GD_Keyboard
+        }
+
+        var inputKind: DeviceBattery.Kind? {
+            guard !builtIn else { return nil }
+            if isExternalTrackpad { return .trackpad }
+            return MouseHardware.batteryKind(page: primaryUsagePage, usage: primaryUsage)
+        }
+    }
+
     private nonisolated static func usagePairs(_ device: IOHIDDevice) -> [(page: Int, usage: Int)] {
         (property(device, kIOHIDDeviceUsagePairsKey) as [[String: Int]]? ?? []).map {
             ($0[kIOHIDDeviceUsagePageKey] ?? 0, $0[kIOHIDDeviceUsageKey] ?? 0)
         }
     }
 
-    /// A mouse or trackball, not a trackpad (which reports a digitizer usage) or the built-in one.
-    private nonisolated static func isMouse(_ device: IOHIDDevice) -> Bool {
-        property(device, kIOHIDPrimaryUsagePageKey) == kHIDPage_GenericDesktop
-            && property(device, kIOHIDPrimaryUsageKey) == kHIDUsage_GD_Mouse
-            && property(device, kIOHIDBuiltInKey) != true
-            && !usagePairs(device).contains { $0.page == kHIDPage_Digitizer }
+    private nonisolated static func interfaceProtocol(_ device: IOHIDDevice) -> Int? {
+        IORegistryEntrySearchCFProperty(
+            IOHIDDeviceGetService(device), kIOServicePlane, "bInterfaceProtocol" as CFString,
+            kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents))
+            as? Int
+    }
+
+    private nonisolated static func interfaceInfo(of device: IOHIDDevice) -> HIDInterfaceInfo {
+        HIDInterfaceInfo(
+            primaryUsagePage: property(device, kIOHIDPrimaryUsagePageKey) ?? 0,
+            primaryUsage: property(device, kIOHIDPrimaryUsageKey) ?? 0,
+            usages: usagePairs(device).map { HIDUsagePair(page: $0.page, usage: $0.usage) },
+            builtIn: property(device, kIOHIDBuiltInKey) == true,
+            vendorID: property(device, kIOHIDVendorIDKey) ?? 0,
+            interfaceNumber: PeripheralBatteryReader.interfaceNumber(device),
+            interfaceProtocol: interfaceProtocol(device))
+    }
+
+    /// Picks the interface representing a physical mouse at a location, or nil when the location
+    /// is a keyboard (including QMK/2.4G keyboards with a secondary mouse-keys interface) or a
+    /// Logitech HID++ location whose devices are all keyboards.
+    nonisolated static func pointerInterfaceIndex(
+        in interfaces: [HIDInterfaceInfo], hasHIDPP: Bool, knownLogitechKeyboards: [Bool]? = nil
+    ) -> Int? {
+        if let knownLogitechKeyboards, !knownLogitechKeyboards.isEmpty {
+            if knownLogitechKeyboards.allSatisfy({ $0 }) { return nil }
+            return interfaces.firstIndex(where: \.isPrimaryMouse)
+                ?? interfaces.firstIndex(where: \.declaresMouse)
+                ?? interfaces.indices.first
+        }
+        if interfaces.contains(where: \.isExternalTrackpad) { return nil }
+        let primaryMouseIndices = interfaces.indices.filter { interfaces[$0].isPrimaryMouse }
+        if !primaryMouseIndices.isEmpty {
+            if !hasHIDPP {
+                let keyboardIndices = interfaces.indices.filter { interfaces[$0].isPrimaryKeyboard }
+                if !keyboardIndices.isEmpty {
+                    let firstKeyboard = keyboardIndices.compactMap { interfaces[$0].interfaceNumber }.min()
+                    let firstMouse = primaryMouseIndices.compactMap { interfaces[$0].interfaceNumber }.min()
+                    if let firstKeyboard, let firstMouse, firstKeyboard != firstMouse {
+                        if firstKeyboard < firstMouse { return nil }
+                    } else {
+                        let hasBootKeyboard = keyboardIndices.contains { interfaces[$0].interfaceProtocol == 1 }
+                        let hasBootMouse = primaryMouseIndices.contains { interfaces[$0].interfaceProtocol == 2 }
+                        if hasBootKeyboard && !hasBootMouse { return nil }
+                    }
+                }
+            }
+            return primaryMouseIndices.min {
+                (interfaces[$0].interfaceNumber ?? Int.max) < (interfaces[$1].interfaceNumber ?? Int.max)
+            }
+        }
+        // Logitech Bluetooth LE mice (such as MX Master 2S) expose one composite HID device whose
+        // first collection is Keyboard (for default gesture shortcuts) alongside Mouse and HID++.
+        if let index = interfaces.firstIndex(where: {
+            $0.vendorID == HIDPPConstants.vendorID && $0.interfaceNumber == nil && $0.declaresMouse
+        }) {
+            return index
+        }
+        return nil
+    }
+
+    /// Picks the primary non-mouse input interface for a location that was not classified as a mouse,
+    /// avoiding nondeterministic callback order when a keyboard also exposes a mouse-keys interface.
+    nonisolated static func accessoryInputIndex(in interfaces: [HIDInterfaceInfo]) -> Int? {
+        if let trackpad = interfaces.firstIndex(where: \.isExternalTrackpad) { return trackpad }
+        let keyboards = interfaces.indices.filter { interfaces[$0].isPrimaryKeyboard }
+        if let keyboard = keyboards.min(by: {
+            (interfaces[$0].interfaceNumber ?? Int.max) < (interfaces[$1].interfaceNumber ?? Int.max)
+        }) {
+            return keyboard
+        }
+        return interfaces.indices.filter { interfaces[$0].inputKind != nil }.min {
+            (interfaces[$0].interfaceNumber ?? Int.max) < (interfaces[$1].interfaceNumber ?? Int.max)
+        }
+    }
+
+    /// Direct Bluetooth/USB HID++ devices may report notifications with device index 0x00 or 0xFF,
+    /// while receiver-routed devices always report their paired slot index.
+    nonisolated static func matchesHIDPPDeviceIndex(_ reported: UInt8, slot: UInt8?) -> Bool {
+        if let slot { return reported == slot }
+        return HIDPPConstants.directReplyIndices.contains(reported)
     }
 
     private nonisolated static func inputKind(of device: IOHIDDevice) -> DeviceBattery.Kind? {

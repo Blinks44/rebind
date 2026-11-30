@@ -129,6 +129,10 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
     private(set) var writes: [[UInt8]] = []
     var mode: [UInt8] = [0x02, 16, 10]
     var dpi = 1000
+    var droppedFeatures: Set<UInt16> = []
+    var dropSmartShiftRead = false
+    var supportsGestureControls = false
+    var dropGestureControlRead = false
 
     func performSynchronousOutputReportRequest(
         _ report: Data, timeout: TimeInterval,
@@ -139,9 +143,20 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
         var payload: [UInt8] = []
         switch (bytes[2], function) {
         case (0x00, 0):
-            let features: [UInt16: UInt8] = [0x2110: 0x0E, 0x2201: 0x0F]
-            payload = [features[UInt16(bytes[4]) << 8 | UInt16(bytes[5])] ?? 0]
-        case (0x0E, 0): payload = mode
+            let feature = UInt16(bytes[4]) << 8 | UInt16(bytes[5])
+            if droppedFeatures.contains(feature) { return nil }
+            var features: [UInt16: UInt8] = [0x2110: 0x0E, 0x2201: 0x0F]
+            if supportsGestureControls { features[0x1B04] = 0x09 }
+            payload = [features[feature] ?? 0]
+        case (0x09, 0):
+            if dropGestureControlRead { return nil }
+            payload = [1]
+        case (0x09, 1):
+            if dropGestureControlRead { return nil }
+            payload = [0x00, 0xC3, 0x00, 0xC4, 0x30]
+        case (0x0E, 0):
+            if dropSmartShiftRead { return nil }
+            payload = mode
         case (0x0E, 1):
             mode = Array(bytes[4...6])
             writes.append(Array(bytes[2...6]))
@@ -203,8 +218,42 @@ struct LogitechMouseTests {
     @Test func nothingIsWrittenForUnsetValues() throws {
         let device = MockMouse()
         let mouse = try #require(LogitechDevice(io: device, slot: nil))
+        #expect(!mouse.hasIncompleteDiscovery)
+        let state = mouse.read()
+        #expect(!mouse.hasIncompleteRead(in: state))
         _ = mouse.apply(MouseHardwareSettings(deviceKey: "k"))
         #expect(device.writes.isEmpty)
+    }
+
+    @Test func discoveryAndReadTimeoutsAreFlaggedAsIncomplete() throws {
+        let droppedDiscovery = MockMouse()
+        droppedDiscovery.droppedFeatures = [0x2110]
+        let partialDevice = try #require(LogitechDevice(io: droppedDiscovery, slot: nil))
+        #expect(partialDevice.hasIncompleteDiscovery)
+        #expect(partialDevice.hasIncompleteRead(in: partialDevice.read()))
+
+        let droppedRead = MockMouse()
+        droppedRead.dropSmartShiftRead = true
+        let mouse = try #require(LogitechDevice(io: droppedRead, slot: nil))
+        #expect(!mouse.hasIncompleteDiscovery)
+        let state = mouse.read()
+        #expect(state.wheelMode == nil && state.dpi == 1000)
+        #expect(mouse.hasIncompleteRead(in: state))
+    }
+
+    @Test func gestureButtonTimeoutIsNotCachedAsUnsupported() throws {
+        let device = MockMouse()
+        device.supportsGestureControls = true
+        device.dropGestureControlRead = true
+        let mouse = try #require(LogitechDevice(io: device, slot: nil))
+        let timedOut = mouse.read()
+        #expect(!timedOut.hasGestureButton)
+        #expect(mouse.hasIncompleteRead(in: timedOut))
+
+        device.dropGestureControlRead = false
+        let recovered = mouse.read()
+        #expect(recovered.hasGestureButton)
+        #expect(!mouse.hasIncompleteRead(in: recovered))
     }
 }
 
@@ -219,28 +268,78 @@ struct LogitechMouseTests {
 struct MouseHardwareExpectedStateTests {
     private let state = LogitechDeviceState(
         name: "MX Master 2S", wheelMode: .smartShift, smartShiftSensitivity: 16,
-        dpi: 1000, supportedDPI: [400, 800, 1000, 1600])
+        dpi: 1000, supportedDPI: [400, 800, 1000, 1600], highResolutionWheel: true)
 
     @Test func aNewChoiceShowsAtOnceRoundedToWhatTheMouseAccepts() throws {
         let expected = try #require(
             MouseHardware.expected(
                 state,
                 after: MouseHardwareSettings(
-                    deviceKey: "k", wheelMode: .alwaysFreeSpin, smartShiftSensitivity: 20, dpi: 1500)))
+                    deviceKey: "k", wheelMode: .alwaysFreeSpin, smartShiftSensitivity: 20, dpi: 1500,
+                    highResolutionWheel: false)))
         #expect(expected.wheelMode == .alwaysFreeSpin && expected.smartShiftSensitivity == 16 && expected.dpi == 1600)
+        #expect(expected.highResolutionWheel == false)
         let sensitivity = try #require(
             MouseHardware.expected(
                 state,
                 after: MouseHardwareSettings(
                     deviceKey: "k", wheelMode: .smartShift, smartShiftSensitivity: 30)))
         #expect(sensitivity.wheelMode == .smartShift && sensitivity.smartShiftSensitivity == 30 && sensitivity.dpi == 1000)
+        #expect(sensitivity.highResolutionWheel == true)
     }
 
     @Test func featuresTheMouseLacksStayAbsent() throws {
         let dpiOnly = LogitechDeviceState(name: "M", dpi: 800, supportedDPI: [800, 1600])
         let expected = try #require(
-            MouseHardware.expected(dpiOnly, after: MouseHardwareSettings(deviceKey: "k", wheelMode: .alwaysClick, dpi: 1600)))
-        #expect(expected.wheelMode == nil && expected.dpi == 1600)
+            MouseHardware.expected(
+                dpiOnly,
+                after: MouseHardwareSettings(
+                    deviceKey: "k", wheelMode: .alwaysClick, dpi: 1600, highResolutionWheel: true)))
+        #expect(expected.wheelMode == nil && expected.dpi == 1600 && expected.highResolutionWheel == nil)
+    }
+
+    @Test func partialReadPreservesPreviouslyKnownFeaturesForSameMouse() {
+        let previous = LogitechDeviceState(
+            name: "Wireless Mouse MX Master 2S", wheelMode: .alwaysClick, smartShiftSensitivity: 16,
+            dpi: 1000, supportedDPI: [200, 1000, 4000], highResolutionWheel: true,
+            hasGestureButton: true, batteryPercentage: 90)
+        let partial = LogitechDeviceState(
+            name: "Wireless Mouse MX Master 2S", hasGestureButton: true, batteryPercentage: 85)
+        let merged = partial.merging(previous: previous)
+        #expect(merged.wheelMode == .alwaysClick && merged.smartShiftSensitivity == 16)
+        #expect(merged.dpi == 1000 && merged.supportedDPI == [200, 1000, 4000])
+        #expect(merged.highResolutionWheel == true && merged.hasGestureButton)
+        #expect(merged.batteryPercentage == 85)
+
+        let updated = LogitechDeviceState(
+            name: "Wireless Mouse MX Master 2S", wheelMode: .alwaysFreeSpin, smartShiftSensitivity: 10,
+            dpi: 1600, supportedDPI: [200, 1000, 1600, 4000], highResolutionWheel: false, hasGestureButton: true)
+        let applied = updated.merging(previous: previous)
+        #expect(applied.wheelMode == .alwaysFreeSpin && applied.dpi == 1600 && applied.highResolutionWheel == false)
+
+        let otherModel = LogitechDeviceState(name: "MX Anywhere 3", hasGestureButton: true)
+        let replaced = otherModel.merging(previous: previous)
+        #expect(replaced.wheelMode == nil && replaced.dpi == nil && replaced.highResolutionWheel == nil)
+    }
+
+    @Test func directBluetoothProbeRetriesAreBoundedAndTargeted() {
+        let complete = LogitechDeviceState(name: "Pebble M350", batteryPercentage: 80)
+        #expect(
+            MouseHardware.shouldRetryDirectBluetoothProbe(
+                isDirectBluetooth: true, foundStates: [], hadIncompleteProbe: false, retriesUsed: 0))
+        #expect(
+            MouseHardware.shouldRetryDirectBluetoothProbe(
+                isDirectBluetooth: true, foundStates: [complete], hadIncompleteProbe: true, retriesUsed: 1))
+        #expect(
+            !MouseHardware.shouldRetryDirectBluetoothProbe(
+                isDirectBluetooth: true, foundStates: [complete], hadIncompleteProbe: false, retriesUsed: 0))
+        #expect(
+            !MouseHardware.shouldRetryDirectBluetoothProbe(
+                isDirectBluetooth: false, foundStates: [], hadIncompleteProbe: true, retriesUsed: 0))
+        #expect(
+            !MouseHardware.shouldRetryDirectBluetoothProbe(
+                isDirectBluetooth: true, foundStates: [], hadIncompleteProbe: true,
+                retriesUsed: MouseHardware.maxDirectBluetoothProbeRetries))
     }
 }
 

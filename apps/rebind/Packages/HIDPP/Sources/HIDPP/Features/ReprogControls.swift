@@ -21,15 +21,26 @@ public struct ReprogControls {
 
     /// Whether the device has this control and allows diverting it.
     public func canDivert(_ control: UInt16) -> Bool {
+        canDivertStatus(control) ?? false
+    }
+
+    /// Returns nil when the control table could not be read completely (such as a Bluetooth timeout),
+    /// distinguishing an incomplete read from a device that genuinely lacks the control.
+    public func canDivertStatus(_ control: UInt16) -> Bool? {
         guard let count = transport.request(featureIndex: featureIndex, function: 0x00, parameters: [])?.payload.first else {
-            return false
+            return nil
         }
+        var missedReply = false
         for index in 0 ..< count {
             guard let info = transport.request(featureIndex: featureIndex, function: 0x01, parameters: [index])?.payload,
-                  info.count >= 5 else { continue }
+                  info.count >= 5
+            else {
+                missedReply = true
+                continue
+            }
             if UInt16(info[0]) << 8 | UInt16(info[1]) == control { return info[4] & Self.divertableFlag != 0 }
         }
-        return false
+        return missedReply ? nil : false
     }
 
     @discardableResult

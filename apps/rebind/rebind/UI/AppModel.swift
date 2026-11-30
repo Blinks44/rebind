@@ -297,10 +297,12 @@ import Synchronization
 
     @objc func handleWorkspaceNotification(_ notification: Notification) {
         switch notification.name {
-        case NSWorkspace.willSleepNotification: workspaceSleeping = true
+        case NSWorkspace.willSleepNotification:
+            workspaceSleeping = true
+            mouseHardware.cancelWakeRefresh()
         case NSWorkspace.didWakeNotification:
             workspaceSleeping = false
-            mouseHardware.refresh()
+            mouseHardware.handleWake()
         case NSWorkspace.sessionDidResignActiveNotification: workspaceSessionInactive = true
         case NSWorkspace.sessionDidBecomeActiveNotification: workspaceSessionInactive = false
         default: return
@@ -547,11 +549,9 @@ import Synchronization
             self.error = .storageWriteFailed
             return
         }
-        let previous = configuration.mouseHardware.first { $0.deviceKey == settings.deviceKey }
         guard trySave(updated) else { return }
         mouseHardware.publishSmoothScrolling()
-        // Turning the gesture button on or off also changes which reports Rebind listens to.
-        if previous?.usesGestureButton != settings.usesGestureButton { mouseHardware.refresh() } else { mouseHardware.apply(settings) }
+        mouseHardware.apply(settings)
     }
 
     /// Hardware confirmation precedes persistence; failed writes leave the last saved choice intact.
