@@ -129,12 +129,19 @@ struct HIDReportMapTests {
         #expect(HIDReportMap.inputKind(Data([0x05, 1, 0xA4, 0x05, 12, 0xB4, 0x09, 2, 0xA1, 1, 0xC0])) == .mouse)
     }
 
+    @Test func compositeDescriptorReturnsAllDeclaredInputKinds() {
+        let composite = Data([0x05, 1, 0x09, 6, 0xA1, 1, 0xC0, 0x05, 1, 0x09, 2, 0xA1, 1, 0xC0])
+        #expect(HIDReportMap.inputKinds(composite) == [.keyboard, .mouse])
+        #expect(HIDReportMap.inputKind(composite) == .mouse)
+    }
+
     @Test func truncatedUnbalancedAndOversizedDescriptorsFailClosed() {
         for data in [
             Data(), Data([0x05]), Data([0xB4]), Data([0xC0]), Data([0xFE, 3, 0, 0]),
             Data([0x05, 1, 0x09, 6, 0xA1, 1]), Data(repeating: 0, count: 4097),
         ] {
             #expect(HIDReportMap.inputKind(data) == nil)
+            #expect(HIDReportMap.inputKinds(data) == nil)
         }
     }
 }
@@ -146,6 +153,21 @@ struct BluetoothBatteryIdentityTests {
         let keyboard = ConnectedAccessory(id: "native-fixture", name: "Keyboard", kind: .keyboard, vendorID: 0x1532)
         let matched = try #require(MouseHardware.bluetoothBatteries([reading], matching: [keyboard]).first)
         #expect(matched.id == keyboard.id && matched.deviceKey == keyboard.deviceKey && matched.percentage == 70)
+    }
+
+    @Test func compositeReportMapMatchesKeyboardOrMouseInputWithoutPhantomCard() throws {
+        let composite = DeviceBattery(
+            id: "ble-composite", name: "Node75", kind: .mouse, percentage: 85, isCharging: false,
+            reportedKinds: [.keyboard, .mouse])
+        let keyboard = ConnectedAccessory(id: "kbd-loc", name: "Node75", kind: .keyboard, vendorID: 0x19F5)
+        let matchedKeyboard = try #require(MouseHardware.bluetoothBatteries([composite], matching: [keyboard]).first)
+        #expect(matchedKeyboard.id == keyboard.id && matchedKeyboard.kind == .keyboard && matchedKeyboard.percentage == 85)
+
+        let mouse = ConnectedAccessory(id: "mouse-loc", name: "Node75", kind: .mouse, vendorID: 0x19F5)
+        let matchedMouse = try #require(MouseHardware.bluetoothBatteries([composite], matching: [mouse]).first)
+        #expect(matchedMouse.id == mouse.id && matchedMouse.kind == .mouse)
+
+        #expect(MouseHardware.bluetoothBatteries([composite], matching: [keyboard, mouse]).isEmpty)
     }
 
     @Test func duplicateNamesAreNotAttributedToTheWrongPhysicalDevice() {

@@ -131,6 +131,8 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
     var dpi = 1000
     var droppedFeatures: Set<UInt16> = []
     var dropSmartShiftRead = false
+    var supportsGestureControls = false
+    var dropGestureControlRead = false
 
     func performSynchronousOutputReportRequest(
         _ report: Data, timeout: TimeInterval,
@@ -143,8 +145,15 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
         case (0x00, 0):
             let feature = UInt16(bytes[4]) << 8 | UInt16(bytes[5])
             if droppedFeatures.contains(feature) { return nil }
-            let features: [UInt16: UInt8] = [0x2110: 0x0E, 0x2201: 0x0F]
+            var features: [UInt16: UInt8] = [0x2110: 0x0E, 0x2201: 0x0F]
+            if supportsGestureControls { features[0x1B04] = 0x09 }
             payload = [features[feature] ?? 0]
+        case (0x09, 0):
+            if dropGestureControlRead { return nil }
+            payload = [1]
+        case (0x09, 1):
+            if dropGestureControlRead { return nil }
+            payload = [0x00, 0xC3, 0x00, 0xC4, 0x30]
         case (0x0E, 0):
             if dropSmartShiftRead { return nil }
             payload = mode
@@ -231,6 +240,21 @@ struct LogitechMouseTests {
         #expect(state.wheelMode == nil && state.dpi == 1000)
         #expect(mouse.hasIncompleteRead(in: state))
     }
+
+    @Test func gestureButtonTimeoutIsNotCachedAsUnsupported() throws {
+        let device = MockMouse()
+        device.supportsGestureControls = true
+        device.dropGestureControlRead = true
+        let mouse = try #require(LogitechDevice(io: device, slot: nil))
+        let timedOut = mouse.read()
+        #expect(!timedOut.hasGestureButton)
+        #expect(mouse.hasIncompleteRead(in: timedOut))
+
+        device.dropGestureControlRead = false
+        let recovered = mouse.read()
+        #expect(recovered.hasGestureButton)
+        #expect(!mouse.hasIncompleteRead(in: recovered))
+    }
 }
 
 @MainActor struct CompanionLockTests {
@@ -244,28 +268,34 @@ struct LogitechMouseTests {
 struct MouseHardwareExpectedStateTests {
     private let state = LogitechDeviceState(
         name: "MX Master 2S", wheelMode: .smartShift, smartShiftSensitivity: 16,
-        dpi: 1000, supportedDPI: [400, 800, 1000, 1600])
+        dpi: 1000, supportedDPI: [400, 800, 1000, 1600], highResolutionWheel: true)
 
     @Test func aNewChoiceShowsAtOnceRoundedToWhatTheMouseAccepts() throws {
         let expected = try #require(
             MouseHardware.expected(
                 state,
                 after: MouseHardwareSettings(
-                    deviceKey: "k", wheelMode: .alwaysFreeSpin, smartShiftSensitivity: 20, dpi: 1500)))
+                    deviceKey: "k", wheelMode: .alwaysFreeSpin, smartShiftSensitivity: 20, dpi: 1500,
+                    highResolutionWheel: false)))
         #expect(expected.wheelMode == .alwaysFreeSpin && expected.smartShiftSensitivity == 16 && expected.dpi == 1600)
+        #expect(expected.highResolutionWheel == false)
         let sensitivity = try #require(
             MouseHardware.expected(
                 state,
                 after: MouseHardwareSettings(
                     deviceKey: "k", wheelMode: .smartShift, smartShiftSensitivity: 30)))
         #expect(sensitivity.wheelMode == .smartShift && sensitivity.smartShiftSensitivity == 30 && sensitivity.dpi == 1000)
+        #expect(sensitivity.highResolutionWheel == true)
     }
 
     @Test func featuresTheMouseLacksStayAbsent() throws {
         let dpiOnly = LogitechDeviceState(name: "M", dpi: 800, supportedDPI: [800, 1600])
         let expected = try #require(
-            MouseHardware.expected(dpiOnly, after: MouseHardwareSettings(deviceKey: "k", wheelMode: .alwaysClick, dpi: 1600)))
-        #expect(expected.wheelMode == nil && expected.dpi == 1600)
+            MouseHardware.expected(
+                dpiOnly,
+                after: MouseHardwareSettings(
+                    deviceKey: "k", wheelMode: .alwaysClick, dpi: 1600, highResolutionWheel: true)))
+        #expect(expected.wheelMode == nil && expected.dpi == 1600 && expected.highResolutionWheel == nil)
     }
 
     @Test func partialReadPreservesPreviouslyKnownFeaturesForSameMouse() {

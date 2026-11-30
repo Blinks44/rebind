@@ -29,6 +29,8 @@ nonisolated struct DeviceBattery: Identifiable, Equatable, Sendable {
     var percentage: Int
     var isCharging: Bool
     var vendorID: Int = 0
+    /// All input collections declared by a composite BLE HID Report Map, if known.
+    var reportedKinds: Set<Kind>? = nil
 
     var deviceKey: String { MouseHardwareSettings.deviceKey(vendorID: vendorID, name: name) }
 }
@@ -73,6 +75,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     }
     @ObservationIgnored private var logitechBatteries: [String: [DeviceBattery]] = [:]
     @ObservationIgnored private var batteryTimer: Timer?
+    @ObservationIgnored private var wakeRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var manager: IOHIDManager?
     @ObservationIgnored private var discoveryAvailable = false
     @ObservationIgnored private var devices: [String: [IOHIDDevice]] = [:]
@@ -111,6 +114,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         let lightingOwnership = KeyboardLightingOwnership()
         var pendingLighting: [String: (KeyboardLightingSettings, @MainActor (Bool) -> Void)] = [:]
         var mice: [LogitechDevice] = []
+        var states: [UInt8?: LogitechDeviceState] = [:]
         var probed = false
         var isProbing = false
         var needsProbe = false
@@ -205,6 +209,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     }
 
     func stop() {
+        cancelWakeRefresh()
         gestureButtonInput.removeAll(changed: gestureButtonChanged)
         bluetoothBattery.stop()
         guard let manager else { return }
@@ -242,6 +247,25 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         batteries = []
     }
 
+    func cancelWakeRefresh() {
+        wakeRefreshTask?.cancel()
+        wakeRefreshTask = nil
+    }
+
+    /// Refreshes immediately after system wake and once more after Bluetooth links finish
+    /// re-enumerating, so devices whose HID interfaces settle shortly after wake still recover.
+    func handleWake() {
+        guard manager != nil else { return }
+        refresh()
+        wakeRefreshTask?.cancel()
+        wakeRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.wakeRefreshTask = nil
+            self.refresh()
+        }
+    }
+
     /// Reads every supported mouse again and writes its stored settings: when Devices opens,
     /// after a configuration restore and when a companion app quits. A mouse behind a receiver
     /// that wakes from sleep is not noticed; it keeps its own settings anyway.
@@ -263,13 +287,16 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// Writes new settings to every connected mouse of this model.
     func apply(_ settings: MouseHardwareSettings) {
         for (location, session) in sessions where session.probed {
+            var matched = false
             for mouse in mice
             where mouse.deviceKey == settings.deviceKey && mouse.hardware != nil
                 && mouse.id.hasPrefix(location + "#")
                 && canWrite(mouse.vendorID, mouse.hardware?.hasOnboardProfiles ?? false)
             {
+                matched = true
                 apply(settings, to: mouse, at: location, session: session)
             }
+            if matched { listen(to: session, at: location) }
         }
     }
 
@@ -667,13 +694,14 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         // and its card until the receiver reports it again or the receiver goes away.
         let answered = Set(logitech.map(\.slot))
         session.mice = logitech + session.mice.filter { !answered.contains($0.slot) }
-        session.probed = true
         for (slot, state) in states {
+            session.states[slot] = state.merging(previous: session.states[slot])
             let id = "\(location)#\(slot.map(String.init) ?? "direct")"
             keyboardLighting[id] = state.lighting
             if state.lightingWriteFailed { lightingErrors.insert(id) } else { lightingErrors.remove(id) }
         }
-        listen(to: io, at: location, mice: logitech, states: states)
+        session.probed = true
+        listen(to: session, at: location, arming: logitech)
         let interfaces = devices[location] ?? []
         let descriptors = interfaces.map(Self.interfaceInfo)
         let pointer = Self.pointerInterfaceIndex(
@@ -877,7 +905,8 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     ) -> [DeviceBattery] {
         batteries.compactMap { battery in
             guard battery.kind != .other else { return nil }
-            let matches = inputs.filter { $0.name == battery.name && $0.kind == battery.kind }
+            let acceptedKinds = battery.reportedKinds ?? [battery.kind]
+            let matches = inputs.filter { $0.name == battery.name && acceptedKinds.contains($0.kind) }
             if matches.count > 1 { return nil }
             guard let input = matches.first else {
                 return excludingNames.contains(battery.name) ? nil : battery
@@ -956,28 +985,28 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// Routes the mouse's own reports: gesture button presses of mice that divert it, and a
     /// receiver's notice that a mouse connected again, which needs the settings and the
     /// diversion once more (both reset when a mouse reconnects).
-    private func listen(
-        to io: HIDReportDevice, at location: String, mice logitech: [LogitechDevice],
-        states: [(UInt8?, LogitechDeviceState)]
-    ) {
+    private func listen(to session: Session, at location: String, arming: [LogitechDevice] = []) {
+        let io = session.io
+        guard sessions[location]?.io === io else { return }
         let stored = Dictionary(storedSettings().map { ($0.deviceKey, $0) }, uniquingKeysWith: { first, _ in first })
         let vendorID = mice.first { $0.id.hasPrefix(location + "#") }?.vendorID ?? 0x046D
-        let diverted: [(slot: UInt8?, index: UInt8, feature: UInt8)] = zip(logitech, states).compactMap { mouse, entry in
-            let key = MouseHardwareSettings.deviceKey(vendorID: vendorID, name: entry.1.name ?? "")
-            guard entry.1.hasGestureButton, stored[key]?.usesGestureButton == true,
-                canWrite(vendorID, entry.1.hasOnboardProfiles),
+        let diverted: [(slot: UInt8?, index: UInt8, feature: UInt8)] = session.mice.compactMap { mouse in
+            guard let state = session.states[mouse.slot] else { return nil }
+            let key = MouseHardwareSettings.deviceKey(vendorID: vendorID, name: state.name ?? mouse.name ?? "")
+            guard state.hasGestureButton, stored[key]?.usesGestureButton == true,
+                canWrite(vendorID, state.hasOnboardProfiles),
                 let feature = mouse.controls?.featureIndex
             else { return nil }
             return (mouse.slot, mouse.slot ?? HIDPPConstants.receiverIndex, feature)
         }
-        let lightingFeatures = logitech.compactMap { keyboard -> (slot: UInt8?, feature: UInt8, id: String)? in
+        let lightingFeatures = session.mice.compactMap { keyboard -> (slot: UInt8?, feature: UInt8, id: String)? in
             guard let lighting = keyboard.lighting, let feature = lighting.brightnessFeature else { return nil }
             return (
                 keyboard.slot, feature,
                 "\(location)#\(keyboard.slot.map(String.init) ?? "direct")"
             )
         }
-        let rgbFeatures = logitech.compactMap { keyboard -> (slot: UInt8?, feature: UInt8, id: String)? in
+        let rgbFeatures = session.mice.compactMap { keyboard -> (slot: UInt8?, feature: UInt8, id: String)? in
             guard let lighting = keyboard.lighting else { return nil }
             return (
                 keyboard.slot, lighting.rgb.featureIndex,
@@ -985,7 +1014,6 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
             )
         }
         let changed = gestureButtonChanged
-        guard let session = sessions[location], session.io === io else { return }
         let input = gestureButtonInput
         let connection = session.id
         let generation = input.configure(connection: connection, indices: Set(diverted.map(\.index)), changed: changed)
@@ -1059,15 +1087,17 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         }
         // Applying preferences during discovery precedes this handler. Re-arm now so an
         // immediate native idle notification cannot disappear during startup/reconnect.
-        let access = session.writeAccess
-        let revision = access.revision
-        session.queue.async { [weak self] in
-            for keyboard in logitech {
-                if keyboard.lighting?.armIdleNotifications(canWrite: { access.allows(gaming: true, revision: revision) }) == false {
-                    let id = "\(location)#\(keyboard.slot.map(String.init) ?? "direct")"
-                    Task { @MainActor in
-                        guard let self, self.sessions[location]?.io === io else { return }
-                        self.lightingErrors.insert(id)
+        if !arming.isEmpty {
+            let access = session.writeAccess
+            let revision = access.revision
+            session.queue.async { [weak self] in
+                for keyboard in arming {
+                    if keyboard.lighting?.armIdleNotifications(canWrite: { access.allows(gaming: true, revision: revision) }) == false {
+                        let id = "\(location)#\(keyboard.slot.map(String.init) ?? "direct")"
+                        Task { @MainActor in
+                            guard let self, self.sessions[location]?.io === io else { return }
+                            self.lightingErrors.insert(id)
+                        }
                     }
                 }
             }
@@ -1093,6 +1123,12 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     private func update(id: String, state: LogitechDeviceState?) {
         guard let state, let index = mice.firstIndex(where: { $0.id == id }) else { return }
         let merged = state.merging(previous: mice[index].hardware)
+        if let location = id.split(separator: "#", maxSplits: 1).first.map(String.init),
+            let session = sessions[location]
+        {
+            let slot = Self.slot(of: id)
+            session.states[slot] = merged.merging(previous: session.states[slot])
+        }
         guard merged.hasSettings, mice[index].hardware != merged else { return }
         mice[index].hardware = merged
     }
@@ -1102,6 +1138,9 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         guard var state else { return nil }
         if state.wheelMode != nil, let mode = LogitechDevice.mode(for: settings) {
             (state.wheelMode, state.smartShiftSensitivity) = LogitechDevice.settings(for: mode, sensitivity: state.smartShiftSensitivity)
+        }
+        if state.highResolutionWheel != nil, let enabled = settings.highResolutionWheel {
+            state.highResolutionWheel = enabled
         }
         if state.dpi != nil, let dpi = settings.dpi {
             state.dpi = state.supportedDPI.min { abs($0 - dpi) < abs($1 - dpi) } ?? dpi

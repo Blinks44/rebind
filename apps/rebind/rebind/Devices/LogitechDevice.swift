@@ -68,10 +68,11 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
     private let onboardProfiles: OnboardProfiles?
     let lighting: KeyboardLighting?
     /// Asks the mouse about every control, one request each, so it waits until the stored
-    /// pointer speed has been written.
+    /// pointer speed has been written. Timeouts stay uncached so a retry can discover the button.
     private var canDivertGestureButton: Bool {
+        guard let controls else { return false }
         if let known = gestureButtonSupport.withLock({ $0 }) { return known }
-        let found = controls?.canDivert(ReprogControls.gestureButton) ?? false
+        guard let found = controls.canDivertStatus(ReprogControls.gestureButton) else { return false }
         gestureButtonSupport.withLock { $0 = found }
         return found
     }
@@ -170,6 +171,7 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
         return (smartShift != nil && state.wheelMode == nil)
             || (adjustableDPI != nil && (state.dpi == nil || state.supportedDPI.isEmpty))
             || (hiResWheel != nil && state.highResolutionWheel == nil)
+            || (controls != nil && gestureButtonSupport.withLock({ $0 }) == nil)
     }
 
     func read() -> LogitechDeviceState {
