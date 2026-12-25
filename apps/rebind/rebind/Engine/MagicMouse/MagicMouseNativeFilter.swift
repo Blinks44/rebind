@@ -91,13 +91,14 @@ nonisolated struct MagicMouseNativeFilter: Sendable {
         guard let sender, sources.contains(sender) || scrollOwner == sender else { return false }
         expireScroll(at: now)
         if phase & 1 != 0 {
-            if firedStroke == stroke, touching {
+            let contacts = count(sender: sender, revision: revision, at: now)
+            if firedStroke == stroke, touching, contacts != nil, passedStroke != stroke {
                 scrollOwner = sender
                 lastScrollAt = now
                 return true
             }
             scrollOwner = nil
-            guard let direction, let fingers = count(sender: sender, revision: revision, at: now),
+            guard let direction, let fingers = contacts,
                 fingers == 2 || fingers == 3, firedStroke != stroke, passedStroke != stroke, admit(fingers, direction)
             else {
                 passedStroke = stroke

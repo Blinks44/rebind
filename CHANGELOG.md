@@ -2,6 +2,15 @@
 
 Notable changes to Rebind. Versions follow the app version shown in **About Rebind**.
 
+## 1.4.3: 2026-12-25
+
+- Pause bindings for 5, 15, 30 or 60 minutes from the menu bar. Resume early from the menu or window.
+- Assign Undo Last Window Layout to restore the previous size and position of the focused window after a Rebind layout change.
+- See a warning in the menu bar when a device reports 15% charge or less and is not charging. Hover over the icon for details.
+- Restore the saved keyboard color after idle on supported Logitech keyboards and retry an incomplete receiver connection once.
+- Clear stale mouse controls and battery readings when a device is replaced. Copy Report now includes battery and lighting counts and the number of lighting errors.
+- Let a new Magic Mouse scroll pass through when touch data is stale or invalid.
+
 ## 1.4.2: 2026-11-30
 
 - Fixed Bluetooth Logitech mice such as MX Master 2S showing up as keyboards instead of mice and missing SmartShift, DPI and gesture button controls.

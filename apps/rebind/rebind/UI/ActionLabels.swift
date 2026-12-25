@@ -29,6 +29,7 @@ extension ActionKind {
         case .toggleMicrophoneMute: .toggleMicrophoneMuteAction
         case .fillWindowWithStageManager: .fillWindowWithStageManagerAction
         case .fillWindowCentered: .fillWindowCenteredAction
+        case .undoWindowLayout: .undoWindowLayoutAction
         case .keyboardShortcut: .outputShortcut
         case .navigateBack: .navigateBackAction
         case .navigateForward: .navigateForwardAction
@@ -188,6 +189,7 @@ extension ActionKind {
         case .toggleMicrophoneMute: "mic.slash"
         case .fillWindowWithStageManager: "rectangle.trailinghalf.inset.filled"
         case .fillWindowCentered: "rectangle.center.inset.filled"
+        case .undoWindowLayout: "arrow.uturn.backward"
         case .keyboardShortcut: "command"
         case .volumeUp: "speaker.wave.3"
         case .volumeDown: "speaker.wave.1"

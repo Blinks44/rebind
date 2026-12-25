@@ -4,6 +4,17 @@ import Testing
 @testable import rebind
 
 struct PeripheralBatteryTests {
+    @Test func receiverSlotRetainsSleepingChargeButNotAReplacedDevice() {
+        let mouse = ConnectedAccessory(id: "receiver#2", name: "Mouse", kind: .mouse, vendorID: 0x046D)
+        let previous = MouseHardware.refreshedBatteries([], inputs: [mouse], readings: [(mouse.id, 72, false)])
+        #expect(MouseHardware.refreshedBatteries(previous, inputs: [], readings: []) == previous)
+        let replacement = ConnectedAccessory(id: mouse.id, name: "Other", kind: .mouse, vendorID: mouse.vendorID)
+        let keyboard = ConnectedAccessory(id: mouse.id, name: mouse.name, kind: .keyboard, vendorID: mouse.vendorID)
+        for device in [replacement, keyboard] {
+            #expect(MouseHardware.refreshedBatteries(previous, inputs: [device], readings: [(device.id, nil, false)]).isEmpty)
+        }
+    }
+
     @Test func aLaterBatteryReplyCanPopulateAnInitiallyUnknownDevice() {
         let device = ConnectedAccessory(id: "receiver#1", name: "Keyboard", kind: .keyboard, vendorID: 0x046D)
         let known = MouseHardware.refreshedBatteries([], inputs: [device], readings: [(device.id, 49, false)])

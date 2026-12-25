@@ -103,7 +103,11 @@ import Testing
                         url: URL(filePath: "/Applications/Secret.app"),
                         bundleIdentifier: "com.example.secret"))))
         try store.save(Configuration(bindings: [secret, app]))
-        let report = AppModel(store: store).supportReport(system: "Version 27.0")
+        let hardware = MouseHardware(
+            lighting: ["secret#1": KeyboardLightingState(brightness: 50, supportsBlinking: false)],
+            lightingErrors: ["secret#1"])
+        let report = AppModel(store: store, mouseHardware: hardware).supportReport(system: "Version 27.0")
+        #expect(report.contains("lighting states=1, lighting errors=1"))
         #expect(report.contains("macOS: Version 27.0"))
         #expect(report.contains("Selected profile, keyboard: 1 bindings, 1 enabled"))
         #expect(report.contains("insertText ×1") && report.contains("openApplication ×1"))

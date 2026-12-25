@@ -28,6 +28,7 @@ nonisolated struct DeviceBattery: Identifiable, Equatable, Sendable {
     var kind: Kind
     var percentage: Int
     var isCharging: Bool
+    var isLow: Bool { !isCharging && (0...15).contains(percentage) }
     var vendorID: Int = 0
     /// All input collections declared by a composite BLE HID Report Map, if known.
     var reportedKinds: Set<Kind>? = nil
@@ -441,20 +442,23 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
 
     private func clearLocation(_ location: String) {
         devices[location] = nil
+        closeSession(at: location)
+        batterySessions[location] = nil
+        peripheralBatteries[location] = nil
+        bluetoothBattery.refresh()
+        publishBatteries()
+    }
+
+    private func closeSession(at location: String) {
+        guard let session = sessions.removeValue(forKey: location) else { return }
+        // The HID++ endpoint can disappear while sibling HID interfaces stay connected.
+        // Old completions are discarded by IO identity, so clear in-flight flags here too.
+        mice.removeAll { $0.id.hasPrefix(location + "#") }
         logitechBatteries[location] = nil
         logitechAccessories[location] = nil
         keyboardLighting = keyboardLighting.filter { !$0.key.hasPrefix(location + "#") }
         lightingErrors = lightingErrors.filter { !$0.hasPrefix(location + "#") }
         lightingApplying = lightingApplying.filter { !$0.hasPrefix(location + "#") }
-        batterySessions[location] = nil
-        peripheralBatteries[location] = nil
-        bluetoothBattery.refresh()
-        publishBatteries()
-        closeSession(at: location)
-    }
-
-    private func closeSession(at location: String) {
-        guard let session = sessions.removeValue(forKey: location) else { return }
         session.probeRetryTask?.cancel()
         session.probeRetryTask = nil
         gestureButtonInput.remove(connection: session.id, changed: gestureButtonChanged)
@@ -585,7 +589,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// Finds the HID++ mice at a location: the device itself, or each paired receiver slot.
     /// Each mouse gets its stored settings as soon as it is found, before the next slot is asked,
     /// and `firstSlot` (a mouse that just connected) is asked before the others.
-    private func probe(_ location: String, firstSlot: UInt8? = nil) {
+    private func probe(_ location: String, firstSlot: UInt8? = nil, retrySlot: UInt8? = nil) {
         guard let session = sessions[location] else { return }
         session.probeRetryTask?.cancel()
         session.probeRetryTask = nil
@@ -596,7 +600,8 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
             return
         }
         session.isProbing = true
-        let slots = Self.probeOrder(first: session.firstSlot)
+        let announcedSlot = session.firstSlot
+        let slots = retrySlot.map { [$0] } ?? Self.probeOrder(first: announcedSlot)
         session.firstSlot = nil
         let io = session.io
         let gestureOwnership = session.gestureOwnership
@@ -632,12 +637,14 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                 }
                 return state
             }
-            if let direct = LogitechDevice(io: io, slot: nil, gestureOwnership: gestureOwnership, lightingOwnership: lightingOwnership) {
+            if retrySlot == nil,
+                let direct = LogitechDevice(io: io, slot: nil, gestureOwnership: gestureOwnership, lightingOwnership: lightingOwnership)
+            {
                 let state = settled(direct)
                 hadIncompleteProbe = direct.hasIncompleteRead(in: state)
                 found = [direct]
                 states = [(nil, state)]
-            } else if ReceiverNotifications.enable(on: io) != .silent {
+            } else if retrySlot != nil || ReceiverNotifications.enable(on: io) != .silent {
                 // A receiver: it now reports devices that connect again, and its slots are asked.
                 for slot in slots {
                     guard
@@ -646,12 +653,16 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                             lightingOwnership: lightingOwnership)
                     else { continue }
                     let state = settled(mouse)
+                    if slot == announcedSlot {
+                        hadIncompleteProbe = mouse.hasIncompleteRead(in: state) || state.lightingWriteFailed
+                    }
                     found.append(mouse)
                     states.append((slot, state))
                 }
             }
             Task { @MainActor in
-                self?.probed(location, io: io, found: found, states: states, hadIncompleteProbe: hadIncompleteProbe)
+                self?.probed(
+                    location, io: io, found: found, states: states, hadIncompleteProbe: hadIncompleteProbe, announcedSlot: announcedSlot)
             }
         }
     }
@@ -678,9 +689,19 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         return [first] + (1...6).filter { $0 != first }
     }
 
+    /// Only a receiver link-up requests a retry. Sleeping slots and the retry itself never do.
+    nonisolated static func receiverRetrySlot(
+        announced: UInt8?, answered: Set<UInt8?>, incomplete: Bool
+    ) -> UInt8? {
+        guard let announced, (1...6).contains(announced), !answered.contains(nil),
+            !answered.contains(announced) || incomplete
+        else { return nil }
+        return announced
+    }
+
     private func probed(
         _ location: String, io: HIDReportDevice, found logitech: [LogitechDevice],
-        states: [(UInt8?, LogitechDeviceState)], hadIncompleteProbe: Bool
+        states: [(UInt8?, LogitechDeviceState)], hadIncompleteProbe: Bool, announcedSlot: UInt8?
     ) {
         guard let session = sessions[location], session.io === io else { return }
         session.isProbing = false
@@ -709,23 +730,18 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
             knownLogitechKeyboards: session.mice.map(\.isKeyboard)
         ).map { interfaces[$0] }
         let batteryOnly = pointer == nil
-        let freshAccessories = states.filter { $0.1.isKeyboard || batteryOnly }.map { slot, state in
+        let inputs = states.map { slot, state in
             ConnectedAccessory(
-                id: "\(location)#\(slot.map(String.init) ?? "direct")", name: state.name ?? "",
+                id: "\(location)#\(slot.map(String.init) ?? "direct")", name: session.states[slot]?.name ?? "",
                 kind: state.isKeyboard ? .keyboard : .mouse, vendorID: 0x046D)
         }
-        let answeredIDs = Set(states.map { "\(location)#\($0.0.map(String.init) ?? "direct")" })
+        let freshAccessories = inputs.filter { $0.kind == .keyboard || batteryOnly }
+        let answeredIDs = Set(inputs.map(\.id))
         logitechAccessories[location] = freshAccessories + (logitechAccessories[location] ?? []).filter { !answeredIDs.contains($0.id) }
-        let fresh = states.compactMap { slot, state in
-            state.batteryPercentage.map {
-                DeviceBattery(
-                    id: "\(location)#\(slot.map(String.init) ?? "direct")", name: state.name ?? "",
-                    kind: state.isKeyboard ? .keyboard : .mouse, percentage: $0, isCharging: state.batteryCharging,
-                    vendorID: 0x046D)
-            }
+        let readings = zip(inputs, states).map { input, result in
+            (id: input.id, percentage: result.1.batteryPercentage, charging: result.1.batteryCharging)
         }
-        let freshIDs = Set(fresh.map(\.id))
-        logitechBatteries[location] = fresh + (logitechBatteries[location] ?? []).filter { !freshIDs.contains($0.id) }
+        logitechBatteries[location] = Self.refreshedBatteries(logitechBatteries[location] ?? [], inputs: inputs, readings: readings)
         publishBatteries()
         if let pointer {
             let vendorID = Self.property(pointer, kIOHIDVendorIDKey) as Int? ?? 0
@@ -745,8 +761,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                     transport: slot == nil ? Self.transport(of: pointer) : .receiver, vendorID: vendorID,
                     hardware: merged.hasSettings ? merged : nil)
             }
-            let foundIDs = Set(found.map(\.id))
-            let asleep = mice.filter { $0.id.hasPrefix(location + "#") && !foundIDs.contains($0.id) }
+            let asleep = mice.filter { $0.id.hasPrefix(location + "#") && !answeredIDs.contains($0.id) }
             var list = mice.filter { $0.id != location && !$0.id.hasPrefix(location + "#") }
             list +=
                 found.isEmpty && asleep.isEmpty && !states.contains(where: { $0.1.isKeyboard })
@@ -762,22 +777,24 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         let isDirectBluetooth =
             Self.transport(of: session.endpoint) == .bluetooth
             && !logitech.contains(where: { $0.slot != nil })
+        let retrySlot = Self.receiverRetrySlot(announced: announcedSlot, answered: answered, incomplete: hadIncompleteProbe)
         if !session.needsProbe,
-            Self.shouldRetryDirectBluetoothProbe(
-                isDirectBluetooth: isDirectBluetooth,
-                foundStates: states.map(\.1),
-                hadIncompleteProbe: hadIncompleteProbe,
-                retriesUsed: session.directProbeRetries
-            )
+            retrySlot != nil
+                || Self.shouldRetryDirectBluetoothProbe(
+                    isDirectBluetooth: isDirectBluetooth,
+                    foundStates: states.map(\.1),
+                    hadIncompleteProbe: hadIncompleteProbe,
+                    retriesUsed: session.directProbeRetries
+                )
         {
-            session.directProbeRetries += 1
-            let delay = TimeInterval(session.directProbeRetries) * 1.5
+            if retrySlot == nil { session.directProbeRetries += 1 }
+            let delay = retrySlot == nil ? TimeInterval(session.directProbeRetries) * 1.5 : 1.5
             session.probeRetryTask?.cancel()
             session.probeRetryTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, let self, self.sessions[location]?.io === io else { return }
                 self.sessions[location]?.probeRetryTask = nil
-                self.probe(location)
+                self.probe(location, retrySlot: retrySlot)
             }
         } else if !hadIncompleteProbe && !states.isEmpty {
             session.directProbeRetries = 0
@@ -791,7 +808,8 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         bluetoothBattery.startIfAuthorized()
         bluetoothBattery.refresh()
         for location in batterySessions.keys { readPeripheralBattery(at: location) }
-        for (location, session) in sessions where session.probed && !session.isReadingBattery {
+        // Discovery already reads batteries. Never queue work against the previous slot occupants.
+        for (location, session) in sessions where session.probed && !session.isProbing && !session.isReadingBattery {
             session.isReadingBattery = true
             let devices = session.mice
             let io = session.io
@@ -858,7 +876,11 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         _ previous: [DeviceBattery], inputs: [ConnectedAccessory],
         readings: [(id: String, percentage: Int?, charging: Bool)]
     ) -> [DeviceBattery] {
-        var known = previous
+        // A sleeping device keeps its reading, but a different device can reuse its receiver slot.
+        var known = previous.filter { battery in
+            guard let input = inputs.first(where: { $0.id == battery.id }) else { return true }
+            return input.kind == battery.kind && (input.name.isEmpty || input.name == battery.name)
+        }
         for reading in readings {
             guard let percentage = reading.percentage, (0...100).contains(percentage),
                 let input = inputs.first(where: { $0.id == reading.id })

@@ -14,7 +14,41 @@ struct WindowLayoutExecutorTests {
             visibleFrame: CGRect(x: 1000, y: 25, width: 1600, height: 875)),
     ]
 
-    @Test(arguments: WindowLayoutAction.allCases)
+    @Test(arguments: 0...5)
+    func undoOnlyRestoresTheLastVerifiedLayoutOnce(_ scenario: Int) {
+        let client = LayoutClient()
+        let history = WindowLayoutHistory<String>()
+        var screens = displays
+        func perform(_ action: WindowLayoutAction) -> WindowActionResult {
+            WindowLayoutExecutor.perform(action, displays: screens, client: client, ownPID: 99, history: history, canPerform: { true })
+        }
+        #expect(perform(.undoLayout) == .unavailable)
+        #expect(perform(.leftHalf) == .performed)
+        let prior = client.currentFrame
+        #expect(perform(.rightHalf) == .performed)
+        #expect(perform(.rightHalf) == .performed)
+        client.writes = []
+        switch scenario {
+        case 1: client.window = "replacement"
+        case 2: client.currentFrame.origin.x += 50
+        case 3: screens.removeLast()
+        case 4:
+            client.pid = 2
+            client.childPID = 2
+        case 5: client.failingWrite = 1
+        default: break
+        }
+        if scenario == 0 {
+            #expect(perform(.undoLayout) == .performed)
+            #expect(client.currentFrame == prior)
+            #expect(perform(.undoLayout) == .unavailable)
+        } else {
+            #expect(perform(.undoLayout) == .unavailable)
+            #expect(client.writes.count == (scenario == 5 ? 1 : 0))
+        }
+    }
+
+    @Test(arguments: WindowLayoutAction.allCases.filter { $0 != .undoLayout })
     func requestedGeometryIsAppliedAndReadBack(_ action: WindowLayoutAction) {
         let client = LayoutClient()
         let target = WindowLayoutGeometry.target(action, window: client.currentFrame, displays: displays)

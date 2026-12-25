@@ -26,7 +26,8 @@ nonisolated final class ActionWorker {
     private let performWindow: @Sendable (WindowAction, @Sendable () -> Bool) -> WindowActionResult
     private var windowCycle = WindowCycleState<AXUIElement>()
     private let performWindowCycle: (@Sendable (WindowCycleAction, @Sendable () -> Bool) -> WindowActionResult)?
-    private let performWindowLayout: @Sendable (WindowLayoutAction, [WindowDisplay], @Sendable () -> Bool) -> WindowActionResult
+    private let layoutHistory = WindowLayoutHistory<AXUIElement>()
+    private let performWindowLayout: (@Sendable (WindowLayoutAction, [WindowDisplay], @Sendable () -> Bool) -> WindowActionResult)?
     private let layoutClock: @Sendable () -> UInt64
     private let prepareWorkspace: @Sendable (WorkspaceAction) -> WorkspaceTarget?
     private let secureInput: @Sendable () -> Bool
@@ -65,9 +66,7 @@ nonisolated final class ActionWorker {
             WindowActionExecutor.perform($0, canPerform: $1)
         },
         performWindowCycle: (@Sendable (WindowCycleAction, @Sendable () -> Bool) -> WindowActionResult)? = nil,
-        performWindowLayout: @escaping @Sendable (WindowLayoutAction, [WindowDisplay], @Sendable () -> Bool) -> WindowActionResult = {
-            WindowLayoutExecutor.perform($0, displays: $1, canPerform: $2)
-        },
+        performWindowLayout: (@Sendable (WindowLayoutAction, [WindowDisplay], @Sendable () -> Bool) -> WindowActionResult)? = nil,
         layoutClock: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
         prepareWorkspace: @escaping @Sendable (WorkspaceAction) -> WorkspaceTarget? = { WorkspacePreparation.prepare($0) },
         secureInput: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
@@ -207,10 +206,13 @@ nonisolated final class ActionWorker {
                 mailbox.actionFailed(dispatch)
                 return
             }
-            result = performWindowLayout(action, snapshot.displays) {
+            let allowed: @Sendable () -> Bool = {
                 let current = mailbox.state.withLock { $0.windowDisplays }
                 return current.displays == snapshot.displays && current.isFresh(at: clock()) && canPerform()
             }
+            result =
+                performWindowLayout?(action, snapshot.displays, allowed)
+                ?? WindowLayoutExecutor.perform(action, displays: snapshot.displays, history: layoutHistory, canPerform: allowed)
         case .workspace(let action):
             guard let target = prepareWorkspace(action) else {
                 mailbox.actionFailed(dispatch)

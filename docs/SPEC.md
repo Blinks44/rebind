@@ -246,6 +246,8 @@ Every supported trigger uses the **same** action catalog. Group actions, search 
 
 ### Windows and applications
 
+- Undo Last Window Layout (schema 53) restores one previous frame from the serial action worker. Record only verified changes. Require the same focused AX element, PID, display geometry and resulting frame. A successful undo consumes the entry. No window identity is persisted.
+
 - Close active window (`Command + W` where appropriate), minimize, hide application, toggle full screen; App Exposé, Mission Control, Show Desktop.
 - Window tiling/resizing/moving using suitable macOS API or Accessibility, **only when the app/window supports it**: halves, quarters, fill, center and move to the next display.
 - Fill with Left Margin is a separate action (user refinement 2026-10-26): reserve a strip equal to 9.53125% (244 / 2560) of the selected display’s full logical width, rounded to the nearest logical point and measured from that display’s left edge, irrespective of Stage Manager visibility/enabled state or recent-card presence. Opening, closing or regrouping applications must not change the target left edge for unchanged display geometry. Fill the available top/bottom/right edges, respecting Dock/menu bar; no balancing right or additional vertical margin. Ordinary Fill remains unchanged. No Stage Manager detection, system-setting writes or continuous geometry enforcement. Existing bindings for the earlier Stage Manager Fill retain their identity and use the new behavior.
@@ -356,6 +358,7 @@ The sidebar lists input categories, then Devices after a hairline (⌘6; user de
 - Main bindings list with clear labels for trigger/modifiers/action, toggle, edit, delete, empty states, Add Binding.
 - Create/edit binding sheet or equivalent focused flow; searchable action picker, capture UX, conditional options, conflict messages.
 - Devices (main window, 2026-10-28): an always-present All mice card (mouse gesture distance, vertical and horizontal wheel direction, wheel speed), then Bluetooth/companion notices and device cards (local device names, discovered keyboards/battery devices, per-mouse smooth scrolling, Logitech hardware settings, lighting, battery and gesture button, §3.2).
+- Menu bar (1.4.3): timed pauses last 5, 15, 30 or 60 minutes. Persist the paused state only. Explicit enable/disable, emergency pause, configuration replacement and shutdown cancel the deadline. The existing battery display preference controls a low-charge warning at 15% or below while discharging, with accessible device and level details.
 - Settings: General (launch at login, background/menu bar behavior, global enabled, excluded apps with separate Bindings and Smooth scrolling switches), Permissions (status, refresh, open settings), Language (System, EN, RU, DE, FR, ES, Simplified Chinese), Advanced (diagnostic event viewer showing safe metadata, a support report without binding content, import/export/reset).
 - About: icon, Rebind name/version, brief description, credits/licenses, relevant links where available.
 - First-run permissions onboarding with accurate statuses.

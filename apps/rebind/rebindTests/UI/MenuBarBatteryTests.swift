@@ -73,7 +73,19 @@ import Testing
         let charging = AppLocalization.string(.devicesBatteryCharging(80), language: language)
         let level = AppLocalization.string(.devicesBattery(10), language: language)
         #expect(items[0].accessibilityLabel() == "MX Master 3S, \(charging)")
-        #expect(items[1].accessibilityLabel() == "\(rows[1].name), \(level)")
+        let warning = AppLocalization.string(.lowDeviceBattery, language: language)
+        #expect(items[1].accessibilityLabel() == "\(rows[1].name), \(level), \(warning)")
+    }
+
+    @Test func lowBatteryWarningClearsOnPowerOrRecovery() {
+        var battery = rows[1].battery
+        battery.percentage = 15
+        #expect(battery.isLow)
+        battery.isCharging = true
+        #expect(!battery.isLow)
+        battery.isCharging = false
+        battery.percentage = 16
+        #expect(!battery.isLow)
     }
 }
 

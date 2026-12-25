@@ -322,6 +322,15 @@ struct MouseHardwareExpectedStateTests {
         #expect(replaced.wheelMode == nil && replaced.dpi == nil && replaced.highResolutionWheel == nil)
     }
 
+    @Test func onlyAnUnsettledAnnouncedReceiverSlotGetsOneRetry() {
+        #expect(MouseHardware.receiverRetrySlot(announced: 2, answered: [1], incomplete: false) == 2)
+        #expect(MouseHardware.receiverRetrySlot(announced: 2, answered: [1, 2], incomplete: true) == 2)
+        #expect(MouseHardware.receiverRetrySlot(announced: 2, answered: [2], incomplete: false) == nil)
+        #expect(MouseHardware.receiverRetrySlot(announced: nil, answered: [], incomplete: true) == nil)
+        #expect(MouseHardware.receiverRetrySlot(announced: 2, answered: [nil], incomplete: true) == nil)
+        #expect(MouseHardware.receiverRetrySlot(announced: 255, answered: [], incomplete: true) == nil)
+    }
+
     @Test func directBluetoothProbeRetriesAreBoundedAndTargeted() {
         let complete = LogitechDeviceState(name: "Pebble M350", batteryPercentage: 80)
         #expect(

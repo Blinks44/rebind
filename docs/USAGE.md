@@ -12,6 +12,12 @@ Rebind assigns actions to keys, mouse buttons and supported touch gestures. It r
 
 A binding works in all apps unless you select one in the editor. An app-specific binding replaces an all-app binding with the same trigger while that app is in front. Profiles switch manually; naming a profile after a mouse does not restrict it to that mouse.
 
+## Temporary pause, battery warnings and window undo
+
+- Choose **Pause for** in the Rebind menu bar menu and select 5, 15, 30 or 60 minutes. You can resume early. Quitting Rebind or replacing the configuration cancels the timer and leaves bindings paused.
+- When battery display is enabled, an exclamation mark appears beside the menu bar icon if any reported level is at or below 15% and the device is not charging. Hover for names and levels. Sleeping devices can retain their last reported charge.
+- Assign **Undo Last Window Layout** in the Windows category. It restores one successful Rebind move or resize in the current session. Focus the same window and leave its position, size and display arrangement unchanged. Undo does not affect edits inside the app.
+
 ## Useful starting points
 
 - **Control + Mouse Button 4 → Select All** leaves plain Button 4 unchanged.
