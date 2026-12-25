@@ -41,6 +41,7 @@ import Synchronization
     @ObservationIgnored private var trackpadCapture: TrackpadCapture?
     @ObservationIgnored private var magicMouseCapture: MagicMouseCapture?
     private(set) var magicMouseStatus: TrackpadCaptureStatus = .idle
+    @ObservationIgnored private var resumeDeadline: ContinuousClock.Instant?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var workspaceTask: Task<Void, Never>?
     @ObservationIgnored private var lastPermissionCheck = Date.distantPast
@@ -116,6 +117,7 @@ import Synchronization
         // Setup acknowledgement is local lifecycle state, not a backup preference.
         updated.hasCompletedSetup = configuration.hasCompletedSetup
         try persistConfiguration(updated)
+        resumeDeadline = nil
         let languageChanged = updated.languagePreference != configuration.languagePreference
         recording = nil
         lastRecording = nil
@@ -210,6 +212,7 @@ import Synchronization
     }
 
     func stop() {
+        resumeDeadline = nil
         cancelRecording()
         mailbox.stop()
         // Serialize with the action worker before any device shutdown can wait for I/O.
@@ -270,12 +273,14 @@ import Synchronization
         // Consume the worker's cancellation result before clearing any remaining recorder.
         if !permissions.allowsRemapping { cancelRecording() }
         if update.paused {
+            resumeDeadline = nil
             recording = nil
             var paused = configuration
             paused.isEnabled = false
             configuration.isEnabled = false
             trySave(paused)
         }
+        if resumeDeadline != nil { resumeIfDue() }
         refreshActionError(update.failed?.failureMessage)
         if update.profileStep != 0 { stepProfile(by: update.profileStep) }
         if workspaceTask == nil, mailbox.hasWorkspaceRequest {
@@ -344,7 +349,23 @@ import Synchronization
         mailbox.suspend(suspended)
     }
 
+    /// Persist the pause. Only this running session may resume it automatically.
+    func pauseBindings(for duration: Duration, now: ContinuousClock.Instant = .now) {
+        guard configuration.isEnabled, !storageLocked, duration > .zero else { return }
+        setEnabled(false)
+        guard !storageLocked, error == nil else { return }
+        resumeDeadline = now + duration
+    }
+
+    func resumeIfDue(now: ContinuousClock.Instant = .now) {
+        guard let deadline = resumeDeadline, now >= deadline else { return }
+        resumeDeadline = nil
+        guard !storageLocked, !configuration.isEnabled else { return }
+        setEnabled(true)
+    }
+
     func setEnabled(_ enabled: Bool) {
+        resumeDeadline = nil
         var updated = configuration
         updated.isEnabled = enabled
         if !enabled {
@@ -612,6 +633,9 @@ import Synchronization
                     : mouseHardware.mice.map {
                         "\($0.name) (\(String(format: "%04x", $0.vendorID)), \($0.transport), \($0.hardware == nil ? "no extra settings" : "HID++")"
                     }.joined(separator: "; ")) + "; stored mouse settings: \(configuration.mouseHardware.count)")
+        lines.append(
+            "Devices: battery readings=\(mouseHardware.batteries.count), lighting states=\(mouseHardware.keyboardLighting.count), lighting errors=\(mouseHardware.lightingErrors.count), saved lighting settings=\(configuration.keyboardLighting.count)"
+        )
         let kinds = Dictionary(grouping: rules, by: { ActionKind(action: $0.action).rawValue }).mapValues(\.count)
         lines.append("Actions: " + kinds.sorted { $0.key < $1.key }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", "))
         return lines.joined(separator: "\n")

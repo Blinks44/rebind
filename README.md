@@ -84,7 +84,7 @@ brew install --cask blinks44/tap/rebind
 - **Keyboard:** physical keys and shortcuts with **Press**, **Double Press**, and **Hold** (with optional separate short-press action).
 - **Mouse:** Button 4/5+, middle click, extra gaming mouse buttons, **Button + Movement** gestures (4 directions), and **Button + Wheel** chords.
 - **Trackpad &amp; Magic Trackpad (Experimental):** 12 curated presets including 3-/4-finger taps, 2-finger double taps, multi-finger clicks, and corner taps, with optional held modifier key.
-- **Magic Mouse (Experimental):** 8 curated presets including 2-finger taps/clicks, side taps, and 3-finger scroll.
+- **Magic Mouse (Experimental):** 11 curated presets including side taps, two- and three-finger clicks, and two- and three-finger vertical scrolling.
 
 **Hardware &amp; Scrolling**
 

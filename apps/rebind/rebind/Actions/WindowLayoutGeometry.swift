@@ -68,6 +68,7 @@ nonisolated enum WindowLayoutGeometry {
         let usable = display.visibleFrame
         let fillMargin = (display.frame.width * fillMarginFraction).rounded()
         switch action {
+        case .undoLayout: return nil  // Requires the worker’s saved window identity and frame.
         case .fill: return usable
         case .fillWithStageManager:
             // Keep the stored case name compatible with existing bindings. This layout is now

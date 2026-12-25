@@ -10,7 +10,6 @@ struct ScrollEventAdapterTests {
         let horizontal: Int32 = direction == .left ? 1 : direction == .right ? -1 : 0
         let event = try wheel(vertical: vertical, horizontal: horizontal)
         let adjustment = WheelAdjustment(reverses: reversed, multiplier: 3, reversesHorizontally: reversed)
-        let input = try #require(ScrollEventAdapter.input(from: event, adjustment: adjustment))
         let expected: ScrollDirection
         switch direction {
         case .up: expected = reversed ? .down : .up
@@ -18,15 +17,21 @@ struct ScrollEventAdapterTests {
         case .left: expected = reversed ? .right : .left
         case .right: expected = reversed ? .left : .right
         }
-        let rules = InputMatcher.compile(
-            ScrollDirection.allCases.map {
-                rebind.Binding(
-                    scope: .allMice, trigger: .buttonScroll(button: 4, direction: $0),
-                    modifiers: [], action: $0 == expected ? .system(.volumeUp) : .system(.volumeDown))
-            })
-        var matcher = InputMatcher()
-        _ = matcher.handle(InputEvent(trigger: .mouseButton(4), phase: .down), rules: rules, enabled: true)
-        #expect(matcher.handle(input, rules: rules, enabled: true).action == .system(.volumeUp))
+        // A CGEvent created with a nil source may inherit live keyboard flags.
+        for modifiers: ModifierSet in [[], .command] {
+            event.flags = modifiers.flags
+            let input = try #require(ScrollEventAdapter.input(from: event, adjustment: adjustment))
+            #expect(input.modifiers == modifiers)
+            let rules = InputMatcher.compile(
+                ScrollDirection.allCases.map {
+                    rebind.Binding(
+                        scope: .allMice, trigger: .buttonScroll(button: 4, direction: $0),
+                        modifiers: modifiers, action: $0 == expected ? .system(.volumeUp) : .system(.volumeDown))
+                })
+            var matcher = InputMatcher()
+            _ = matcher.handle(InputEvent(trigger: .mouseButton(4), modifiers: modifiers, phase: .down), rules: rules, enabled: true)
+            #expect(matcher.handle(input, rules: rules, enabled: true).action == .system(.volumeUp))
+        }
         #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == Int64(vertical))
         #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis2) == Int64(horizontal))
     }

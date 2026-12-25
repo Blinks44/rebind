@@ -26,7 +26,7 @@ final class MenuBatteryView: NSView {
         deviceImage = NSImageView(
             image: NSImage(systemSymbolName: battery.kind.symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(scale: .small)) ?? NSImage())
-        low = battery.percentage <= 15 && !battery.isCharging
+        low = battery.isLow
         nameLabel.font = font
         levelLabel.font = font
         let nameWidth = nameLabel.intrinsicContentSize.width

@@ -83,6 +83,23 @@ struct MagicMouseNativeTests {
         #expect(invalidFramePassed)
     }
 
+    @Test(arguments: [false, true])
+    func repeatedBeginRequiresFreshValidContacts(invalid: Bool) {
+        var f = filter()
+        let first = f.scroll(sender: 42, phase: 1, momentum: 0, direction: .up, revision: 0, at: now) { _, _ in true }
+        #expect(first)
+        if invalid {
+            var bad = frame(3, at: now + 1)
+            bad.valid = false
+            f.observe(bad)
+        }
+        let next = now + (invalid ? 2 : 100_000_001)
+        for phase: Int64 in [1, 2, 4] {
+            let consumed = f.scroll(sender: 42, phase: phase, momentum: 0, direction: .up, revision: 0, at: next) { _, _ in true }
+            #expect(!consumed)
+        }
+    }
+
     @Test(arguments: [ScrollDirection.up, .down], [2, 3])
     func scrollRunsOnceAndOwnsItsMomentumAfterContactAndRuleLoss(_ direction: ScrollDirection, _ fingers: Int) {
         var f = filter(count: fingers)

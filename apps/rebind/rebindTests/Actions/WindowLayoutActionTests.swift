@@ -65,6 +65,13 @@ struct WindowLayoutActionTests {
         #expect(throws: ConfigurationError.invalid) { try decoded.migrated() }
     }
 
+    @Test func undoRequiresSchema53() throws {
+        let rule = rebind.Binding(scope: .allMice, trigger: .mouseButton(3), modifiers: [], action: .windowLayout(.undoLayout))
+        let old = Configuration(schemaVersion: 52, bindings: [rule])
+        #expect(throws: ConfigurationError.invalid) { try old.migrated() }
+        #expect(try Configuration(schemaVersion: 52).migrated().schemaVersion == Configuration.currentSchemaVersion)
+    }
+
     @Test func unknownLayoutFailsDecoding() throws {
         let encoded = try JSONEncoder().encode(RebindAction.windowLayout(.fill))
         let bytes = Data(String(decoding: encoded, as: UTF8.self).replacingOccurrences(of: "fill", with: "unknownLayout").utf8)

@@ -336,6 +336,8 @@ nonisolated final class KeyboardLighting {
             _ = ownership.release(slot: slot, canWrite: canWrite)
             return false
         }
+        // Firmware can drop software effects while powered down. Restore both zones once on wake.
+        if active, lastOutput?.color != nil { lastOutput = nil }
         isIdleOff = !active
         return true
     }

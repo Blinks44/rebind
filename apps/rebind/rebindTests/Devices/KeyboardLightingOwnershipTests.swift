@@ -111,6 +111,28 @@ struct KeyboardLightingOwnershipTests {
         #expect(KeyboardLightingSettings(deviceKey: "keyboard", idleTimeout: 600, devicePowerPolicy: policy).isValid)
     }
 
+    @Test func wakeRestoresUnchangedColorOnceAcrossBothZones() throws {
+        let io = LightingKeyboard()
+        let feature = try lighting(io, ownership: KeyboardLightingOwnership())
+        let policy = try #require(feature.read()?.powerPolicy)
+        let settings = KeyboardLightingSettings(
+            deviceKey: "keyboard", color: 0xFCFFFC, idleTimeout: 300, devicePowerPolicy: policy)
+        #expect(feature.apply(settings, percentage: 80, charging: false, canWrite: { true }))
+        #expect(feature.handleActivity(.idle, canWrite: { true }))
+        io.flags = 0
+        #expect(feature.handleActivity(.active, canWrite: { true }))
+        let before = io.writes.count
+        #expect(feature.apply(settings, percentage: 80, charging: false, background: true, canWrite: { true }))
+        let colors = io.writes.dropFirst(before).filter { $0[2] == 10 && $0[3] >> 4 == 1 }
+        #expect(colors.map { $0[4] } == [0, 1])
+        #expect(colors.allSatisfy { Array($0[6...8]) == [0xFC, 0xFF, 0xFC] })
+        #expect(io.flags == 3)
+        let restored = io.writes.count
+        #expect(feature.handleActivity(.active, canWrite: { true }))
+        #expect(feature.apply(settings, percentage: 80, charging: false, background: true, canWrite: { true }))
+        #expect(io.writes.count == restored)
+    }
+
     @Test func nativeIdleEventsExplicitlySwitchPowerAndWakeWithoutChangingBrightness() throws {
         let io = LightingKeyboard()
         let ownership = KeyboardLightingOwnership()

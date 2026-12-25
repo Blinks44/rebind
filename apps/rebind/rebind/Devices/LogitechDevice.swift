@@ -166,7 +166,7 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
 
     /// True when discovery timed out on a feature lookup or a known mouse feature failed to answer `read()`.
     func hasIncompleteRead(in state: LogitechDeviceState) -> Bool {
-        if hasIncompleteDiscovery { return true }
+        if hasIncompleteDiscovery || (lighting != nil && state.lighting == nil) { return true }
         guard !isKeyboard else { return false }
         return (smartShift != nil && state.wheelMode == nil)
             || (adjustableDPI != nil && (state.dpi == nil || state.supportedDPI.isEmpty))

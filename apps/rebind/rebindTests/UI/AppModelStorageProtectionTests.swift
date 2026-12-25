@@ -5,6 +5,27 @@ import Testing
 @testable import rebind
 
 @MainActor struct AppModelStorageProtectionTests {
+    @Test(arguments: [false, true])
+    func timedPauseRespectsDeadlineAndManualPause(cancel: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ConfigurationStore(url: folder.appending(path: "configuration.json"))
+        try store.save(Configuration(isEnabled: true))
+        let app = AppModel(store: store)
+        let now = ContinuousClock.now
+        app.pauseBindings(for: .seconds(300), now: now)
+        app.resumeIfDue(now: now + .seconds(299))
+        #expect(!app.configuration.isEnabled)
+        #expect(try !store.load().isEnabled)
+        if cancel {
+            app.setEnabled(true)
+            app.setEnabled(false)
+        }
+        app.resumeIfDue(now: now + .seconds(300))
+        #expect(app.configuration.isEnabled == !cancel)
+        #expect(try store.load().isEnabled == !cancel)
+    }
+
     @Test(
         arguments: 0...4,
         [

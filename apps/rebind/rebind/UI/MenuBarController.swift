@@ -36,6 +36,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func update() {
         withObservationTracking {
             statusItem.isVisible = model.configuration.showsMenuBarIcon
+            let low = model.configuration.showsBatteryInMenu ? model.mouseHardware.batteries.filter(\.isLow) : []
+            let warning = AppLocalization.string(.lowDeviceBattery, language: model.activeLanguage)
+            let details = low.map { battery in
+                let name = model.configuration.deviceName(for: battery.deviceKey, original: battery.name)
+                let level = AppLocalization.string(.batteryMenuLevel(battery.percentage), language: model.activeLanguage)
+                return "\(name) \(level)"
+            }.joined(separator: ", ")
+            let label = low.isEmpty ? "Rebind" : "Rebind, \(warning): \(details)"
+            statusItem.length = low.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+            statusItem.button?.title = low.isEmpty ? "" : "!"
+            statusItem.button?.imagePosition = low.isEmpty ? .imageOnly : .imageLeading
+            statusItem.button?.toolTip = low.isEmpty ? nil : label
+            statusItem.button?.setAccessibilityLabel(label)
             statusItem.button?.image = NSImage(named: model.rulesAreRunning ? "RebindMenuBar" : "RebindMenuBarPaused")
         } onChange: { [weak self] in
             Task { @MainActor in self?.update() }
@@ -67,6 +80,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             item(
                 text(configuration.isEnabled ? .pauseBindings : .resumeBindings), #selector(toggleBindings),
                 enabled: !(model.storageLocked && !configuration.isEnabled)))
+        if configuration.isEnabled && !model.storageLocked {
+            let pause = Self.item(text(.pauseBindingsFor), enabled: true)
+            let durations = NSMenu()
+            for minutes in [5, 15, 30, 60] {
+                let choice = item(text(.lightingIdleMinutes(minutes)), #selector(pauseFor(_:)))
+                choice.tag = minutes
+                durations.addItem(choice)
+            }
+            pause.submenu = durations
+            menu.addItem(pause)
+        }
         let settings = item(text(.settingsTitle), #selector(openSettingsWindow))
         settings.keyEquivalent = ","
         settings.image = NSImage(systemSymbolName: "gear", accessibilityDescription: nil)
@@ -129,7 +153,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 row.battery.isCharging
                     ? .devicesBatteryCharging(row.battery.percentage)
                     : .devicesBattery(row.battery.percentage), language: language)
-            let label = "\(row.name), \(state)"
+            let warning = row.battery.isLow ? ", " + AppLocalization.string(.lowDeviceBattery, language: language) : ""
+            let label = "\(row.name), \(state)\(warning)"
             item.setAccessibilityLabel(label)
             item.view = MenuBatteryView(battery: row.battery, name: row.name, language: language, accessibilityLabel: label)
             return item
@@ -192,6 +217,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func selectProfile(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? UUID { model.selectProfile(id) }
+    }
+
+    @objc private func pauseFor(_ sender: NSMenuItem) {
+        model.pauseBindings(for: .seconds(sender.tag * 60))
     }
 
     @objc private func toggleBindings() {
