@@ -158,6 +158,7 @@ nonisolated final class KeyboardLighting {
     }
 
     private var lastOutput: KeyboardLightingSettings.Output?
+    private var needsColorRestore = false
     private var managesIdlePower = false
     private var isIdleOff = false
     var usesIdleNotifications: Bool { managesIdlePower }
@@ -236,12 +237,16 @@ nonisolated final class KeyboardLighting {
         if !isExperimental, !KeyboardLightingSettings.brightnessValues.contains(settings.brightness) { return false }
         let supportsBlinking = zones.allSatisfy { $0.breathingEffect != nil }
         guard settings.lowBattery != .blinkingRed || supportsBlinking else { return false }
-        let output = settings.output(percentage: percentage, charging: charging, supportsBlinking: supportsBlinking)
+        var output = settings.output(percentage: percentage, charging: charging, supportsBlinking: supportsBlinking)
         // Battery refresh never wakes dimmed/off lighting. A connection/wake reprobe applies the pending preference.
         if background {
             if isIdleOff { return true }
-            if percentage == nil, !charging, settings.lowBattery != .keepColor || settings.dimsOnBattery == true { return true }
-            guard output != lastOutput else { return true }
+            if percentage == nil, !charging, settings.lowBattery != .keepColor || settings.dimsOnBattery == true {
+                // A missing sample must neither clear a battery warning nor prevent a wake restore.
+                guard needsColorRestore, let lastOutput else { return true }
+                output = lastOutput
+            }
+            guard needsColorRestore || output != lastOutput else { return true }
             guard rgb.powerMode() == 1 else { return true }
         }
         let previousBrightness = brightness?.brightness()
@@ -319,6 +324,7 @@ nonisolated final class KeyboardLighting {
             isIdleOff = false
         }
         lastOutput = output
+        needsColorRestore = false
         completed = true
         return true
     }
@@ -347,7 +353,7 @@ nonisolated final class KeyboardLighting {
             return false
         }
         // Firmware can drop software effects while powered down. Restore both zones once on wake.
-        if active, lastOutput?.color != nil { lastOutput = nil }
+        if active, lastOutput?.color != nil { needsColorRestore = true }
         isIdleOff = !active
         return true
     }

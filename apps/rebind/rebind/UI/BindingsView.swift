@@ -14,8 +14,54 @@ struct BindingsView: View {
     @State private var search = ""
     @State private var searchFocusRequest: UUID?
 
+    @State private var group: String?
+    @State private var trigger: MatchKey?
+    @State private var finding: RecordingRequest?
+
     private var bindings: [Binding] { model.configuration.bindings.filter { $0.scope == scope } }
-    private var visible: [Binding] { bindings.filter { BindingList.matches($0, search: search) } }
+    private var visible: [Binding] {
+        bindings.filter {
+            (group == nil || group == $0.group) && (trigger == nil || trigger == $0.matchKey.pressSource)
+                && BindingList.matches($0, search: search)
+        }
+    }
+
+    private func resetFilters() {
+        search = ""
+        group = nil
+        trigger = nil
+    }
+
+    private func find(_ target: RecordingTarget) {
+        model.beginRecording(target)
+        finding = model.recording
+    }
+
+    private var tools: some View {
+        OptionsMenu(label: .ruleTools) {
+            if scope == .allKeyboards {
+                Button(.ruleFind, systemImage: "keyboard") { find(.keyboardTrigger) }.disabled(!model.canRecord)
+            } else if scope == .allMice {
+                Button(.ruleFind, systemImage: "computermouse") { find(.mouseTrigger) }.disabled(!model.canRecord)
+                Button(.mouseWheelInput, systemImage: "arrow.up.arrow.down") { find(.scrollTrigger) }.disabled(!model.canRecord)
+            }
+            let groups = Set(bindings.compactMap(\.group)).sorted()
+            if !groups.isEmpty {
+                Menu(.ruleGroup, systemImage: "folder") {
+                    ForEach(groups, id: \.self) { name in Button(name) { group = name } }
+                }
+            }
+            Button(.ruleReset, action: resetFilters)
+            Divider()
+            Button(.ruleEnable) { model.setBindings(Set(visible.map(\.id)), enabled: true) }
+                .disabled(!visible.contains { !$0.isEnabled })
+            Button(.ruleDisable) { model.setBindings(Set(visible.map(\.id)), enabled: false) }
+                .disabled(!visible.contains { $0.isEnabled })
+            Divider()
+            Button(.ruleUndo, systemImage: "arrow.uturn.backward") { model.restoreBindings(redo: false) }.disabled(!model.canUndoBindings)
+            Button(.ruleRedo, systemImage: "arrow.uturn.forward") { model.restoreBindings(redo: true) }.disabled(!model.canRedoBindings)
+        }.disabled(model.storageLocked)
+    }
 
     private var title: LocalizedStringResource {
         switch scope {
@@ -59,13 +105,47 @@ struct BindingsView: View {
             }
         }
         .focusedSceneValue(\.findBindings, allowsSearch ? { searchFocusRequest = UUID() } : nil)
-        .onChange(of: model.configuration.selectedProfileID) { search = "" }
+        .onChange(of: model.configuration.selectedProfileID) { resetFilters() }
+        .onChange(of: scope) {
+            resetFilters()
+            stopFinding()
+        }
+        .onDisappear { stopFinding() }
+        .onChange(of: model.recording?.id) {
+            guard let finding, model.recording != finding else { return }
+            if let recorded = model.lastRecording, recorded.request == finding, let input = recorded.input {
+                resetFilters()
+                trigger = input
+            }
+            self.finding = nil
+        }
+    }
+
+    private func stopFinding() {
+        if let finding, finding == model.recording { model.cancelRecording() }
+        finding = nil
     }
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.top, 56)
             statusRow.padding(.top, 30)
+            if let finding {
+                HStack {
+                    switch finding.target {
+                    case .mouseTrigger: Text(.ruleWaitMouse)
+                    case .scrollTrigger: Text(.ruleWaitScroll)
+                    default: Text(.ruleWaitKey)
+                    }
+                    Button(.cancelRecording, action: stopFinding).secondaryButton()
+                }.padding(.top, 12)
+            } else if group != nil || trigger != nil {
+                HStack {
+                    if let group { Text(group) }
+                    if let trigger { Text(InputLabels.trigger(trigger.trigger, modifiers: trigger.modifiers)) }
+                    Button(.ruleReset, action: resetFilters).secondaryButton()
+                }.padding(.top, 12)
+            }
             if !model.permissions.allowsRemapping {
                 PermissionRecoveryBanner(model: model, reviewPermissions: openPermissions).padding(.top, 24)
             } else if !model.configuration.isEnabled {
@@ -136,6 +216,7 @@ struct BindingsView: View {
     private var statusRow: some View {
         HStack(spacing: 16) {
             ProfilePicker(model: model, manageProfiles: manageProfiles)
+            tools
 
             Text(
                 verbatim:
@@ -157,7 +238,8 @@ struct BindingsView: View {
     }
 
     private var card: some View {
-        ScrollView {
+        let visible = visible
+        return ScrollView {
             VStack(spacing: 0) {
                 ForEach(visible) { binding in
                     BindingRow(
@@ -201,7 +283,7 @@ struct BindingsView: View {
                     .multilineTextAlignment(.center).frame(maxWidth: 420).padding(.top, 8)
                 addButton.padding(.top, 24)
             } else {
-                Button(.mouseClearSearch) { search = "" }.buttonStyle(KeyboardButtonStyle(KeyboardPlainAppearance()))
+                Button(.mouseClearSearch, action: resetFilters).buttonStyle(KeyboardButtonStyle(KeyboardPlainAppearance()))
                     .font(Theme.bodyStrong).foregroundStyle(Theme.accent).padding(.top, 20)
             }
         }

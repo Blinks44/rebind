@@ -6,7 +6,6 @@ struct ActionPickerView: View {
     @SwiftUI.Binding var selection: ActionKind
     @State private var presented = false
     @State private var search = ""
-    @State private var hovered: ActionKind?
 
     var body: some View {
         Button {
@@ -18,10 +17,24 @@ struct ActionPickerView: View {
         .buttonStyle(KeyboardButtonStyle(KeyboardPlainAppearance())).modifier(ControlSurface()).keyboardFocusRing()
         .accessibilityLabel(Text(.chooseAction)).accessibilityValue(Text(selection.title))
         .disabled(model.recording != nil)
-        .popover(isPresented: $presented, arrowEdge: .bottom) { list }
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            CatalogList(model: model, selection: selection, search: $search) { kind in
+                selection = kind
+                presented = false
+            }
+        }
     }
+}
 
-    private var list: some View {
+struct CatalogList: View {
+    let model: AppModel
+    let selection: ActionKind?
+    @SwiftUI.Binding var search: String
+    var include: (ActionKind) -> Bool = { _ in true }
+    let choose: (ActionKind) -> Void
+    @State private var hovered: ActionKind?
+
+    var body: some View {
         VStack(spacing: 0) {
             ThemeTextField(
                 title: .searchActions, text: $search, symbol: "magnifyingglass", autofocus: true,
@@ -48,7 +61,7 @@ struct ActionPickerView: View {
     }
 
     private var matchingKinds: [ActionKind] {
-        ActionKind.allCases.filter { $0 != .toggleMicrophoneMute || isAvailable($0) || selection == $0 }.filter {
+        ActionKind.allCases.filter(include).filter { $0 != .toggleMicrophoneMute || isAvailable($0) || selection == $0 }.filter {
             search.isEmpty
                 || AppLocalization.string($0.title).localizedStandardContains(search)
                 || AppLocalization.string($0.category.title).localizedStandardContains(search)
@@ -56,11 +69,6 @@ struct ActionPickerView: View {
     }
 
     private func isAvailable(_ kind: ActionKind) -> Bool { kind.isAvailable(with: model.audioCapabilities) }
-
-    private func choose(_ kind: ActionKind) {
-        selection = kind
-        presented = false
-    }
 
     private func row(_ kind: ActionKind) -> some View {
         let available = isAvailable(kind)

@@ -18,6 +18,12 @@ A binding works in all apps unless you select one in the editor. An app-specific
 - When battery display is enabled, an exclamation mark appears beside the menu bar icon if any reported level is at or below 15% and the device is not charging. Hover for names and levels. Sleeping devices can retain their last reported charge.
 - Assign **Undo Last Window Layout** in the Windows category. It restores one successful Rebind move or resize in the current session. Focus the same window and leave its position, size and display arrangement unchanged. Undo does not affect edits inside the app.
 
+## Actions and bindings in 1.5
+
+- Choose **Radial Menu** in the action picker, then **Edit…**. Select a direction and assign an action. Switching to four directions preserves the diagonal assignments. Choose **Done** and save the binding. Hold the assigned mouse button, move toward an action and release. Return to the center or press Esc to cancel. After a keyboard shortcut or gesture, or when the ring shifts to fit the screen, click a sector or use the arrow keys and Return. Tab cycles through assigned directions.
+- Choose **Action Sequence** and add steps in order. Set each delay in milliseconds. Use the arrows to reorder steps. **Copy steps from…** appends a copy of another sequence in this profile. Press Esc to interrupt a running sequence. New key presses and mouse clicks, a failed step or an unexpected change of app stop the remaining steps.
+- Enter a name and group in the binding editor. Open the options menu beside the profile to filter by group, find a trigger by pressing it, change all visible results, or undo and redo binding edits. The last 20 edits are available until you switch profiles, replace the configuration or quit. The options menu on a binding shows when it runs and any app-specific overrides.
+
 ## Logitech controls in 1.5
 
 Open **Devices** with the device awake. Quit G HUB before changing settings it controls.

@@ -5,6 +5,7 @@ struct MouseTriggerEditor: View {
     let model: AppModel
     let record: () -> Void
     let recordTapOutput: () -> Void
+    var radial = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -26,7 +27,7 @@ struct MouseTriggerEditor: View {
                 target: draft.mouseTarget, recording: model.recording, canRecord: model.canRecord,
                 record: record, cancel: model.cancelRecording, clear: { draft.trigger = nil })
 
-            if draft.mouseTarget == .mouseTrigger {
+            if draft.mouseTarget == .mouseTrigger && !radial {
                 Text(.activationTitle).font(Theme.caption).foregroundStyle(Theme.textSecondary)
                 ActivationPicker(selection: $draft.activation)
                     .frame(maxWidth: .infinity)

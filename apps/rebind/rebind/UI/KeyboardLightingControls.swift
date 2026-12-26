@@ -41,7 +41,9 @@ struct KeyboardLightingControls: View {
                     SettingSlider(
                         title: .lightingBrightness,
                         description: state.isExperimental ? .lightingDeviceBrightnessDescription : .lightingBrightnessDescription,
-                        value: lowBatteryActive || settings.dimsOnBattery == true ? settings.brightness : max(1, state.brightness),
+                        value: lowBatteryActive
+                            || settings.brightnessLimit(percentage: battery?.percentage, charging: battery?.isCharging ?? false) != nil
+                            ? settings.brightness : max(1, state.brightness),
                         values: state.brightnessValues, valueLabel: { .lightingPercentValue($0) }
                     ) { value in
                         var updated = settings

@@ -1,6 +1,6 @@
 # Logitech capability discovery for 1.5
 
-2026-12-26 · awaiting_verification · local 1.5.0 (66)
+2026-12-26 · awaiting_verification · local 1.5.0 (68)
 
 The diagnostic tool is read-only. Run `apps/rebind/tools/logitech-probe.sh` with the device awake. It compiles the vendored Swift transport and the app's nonexclusive IOKit reader into a temporary command. It requests model, kind and feature metadata. It does not enable receiver notifications, divert controls, set hardware options, record input or edit Rebind settings. A timeout is inconclusive. An explicit zero feature index means absent on that connection.
 
@@ -64,5 +64,11 @@ On 2026-12-26, the full build 65 app run passed 1,033 Swift Testing tests in 153
 Sketch screens 51–53 show one Pause row between Profile and Settings. The submenu now groups 5, 15, 30 and 60 minutes above a separator and an indefinite pause below it. A single Resume command replaces it while paused. The actions request an explicit state so an expired timer cannot turn a stale Resume click into a new pause. The native menu test checks Russian labels and exercises timed pause, early resume and manual pause using an isolated store. No Sketch edits.
 
 The route test now starts with setup completed so the welcome sheet cannot overlap the navigation under test. The General Settings fixture reuses a window per state, and the held-output test gives the press and release threads matching priority. Build 66 passed 1,034 Swift Testing tests, 47 HIDPP tests, format, strict lint and four focused XCTest cases. Two more Tab tests skipped without focus. The three build 65 warnings did not recur in this focused run. The other UI XCTest suites were last run on build 65. Local 1.5.0 (66) passed app and DMG signature, disk image and SHA-256 verification. No installation, notarization or publication.
+
+### Idle recovery, build 68
+
+The idle transition used to discard the last confirmed output. When battery policies were enabled and no sample was available on wake, this left the keyboard on its firmware colors. Keep the confirmed output and request one restore on activity. The simulated two-zone test checks both colors and avoids a second write on the next refresh. The brightness control distinguishes a battery limit from ordinary hardware brightness. Lighting actions now describe presets and reapplication in all six languages.
+
+See the [combined build checks](RADIAL-001.md#build-68-review) for app and HIDPP test results.
 
 Next, verify the installed candidate on a known color baseline. Check physical colors, idle wake, charging, G HUB transitions, reconnection, G603 DPI, menu and bindings, VoiceOver and update preservation. Do not infer physical RGB correctness from simulated responses.

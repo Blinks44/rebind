@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated struct Configuration: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 54
+    static let currentSchemaVersion = 55
     static let maximumProfiles = 20
     static let maximumExcludedApplications = 50
     var schemaVersion: Int
@@ -98,7 +98,7 @@ nonisolated struct Configuration: Codable, Equatable, Sendable {
                 // without movement); hold and double press on that button stay ambiguous.
                 guard
                     !effective.contains(where: {
-                        !$0.trigger.holdsButton && ($0.activation != .press || $0.holdsOutput)
+                        !$0.trigger.holdsButton && ($0.activation != .press || $0.holdsOutput || $0.action.isRadial)
                             && gestures.contains($0.matchKey.pressSource)
                     })
                 else {
@@ -333,6 +333,7 @@ nonisolated extension Binding {
         var version = 1
         func introduced(in schema: Int, _ applies: Bool) { if applies { version = max(version, schema) } }
 
+        introduced(in: 55, name != nil || group != nil)
         introduced(in: 2, trigger.isScroll)
         introduced(in: 3, activation != .press)
         introduced(in: 4, activation == .hold)
@@ -386,6 +387,7 @@ nonisolated extension Binding {
         case .lockScreen: introduced(in: 19, true)
         case .windowCycle: introduced(in: 20, true)
         case .control(let action): introduced(in: action.lightingSlot == nil ? 34 : 54, true)
+        case .radial, .sequence: introduced(in: 55, true)
         case .doNothing, .text, .modifier: introduced(in: 34, true)
         }
         return version

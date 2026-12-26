@@ -239,6 +239,18 @@ Requirements:
 
 Every supported trigger uses the **same** action catalog. Group actions, search them, and expose parameters only when the chosen action needs them.
 
+### Radial menu
+
+[Radial Menu](tasks/RADIAL-001.md) belongs to one binding in the selected profile and inherits its app scope. Use four or eight fixed directions and the shared action picker. Exclude nested menus. Preserve hidden diagonal assignments. Require at least one visible assignment. Preview and editing never dispatch actions.
+
+On a supported mouse button, select by direction and commit once on release. The center, Esc and unassigned directions cancel. Shortcuts and completed gestures require explicit confirmation. When display bounds force the center away from the pointer, require a click or keyboard confirmation without moving the pointer. Recheck context and action availability before dispatch. Cancel on context or input loss.
+
+### Sequences and rule management (1.5)
+
+A sequence contains 1–32 ordered one-shot actions. Delay each step by 0–60,000 ms before execution. Keep held modifiers, lock, sleep, profile controls, menus and other sequences out of the steps. Copying steps appends an independent snapshot. Stop on new key or button presses, failure, cancellation, capture loss or unexpected focus changes. After an application launch or activation, require the intended foreground app before continuing. Never sleep in the input callback or block key releases.
+
+Schema 55 adds both action types and optional binding names and groups. Search accepts text and exact recorded keyboard, mouse button or discrete wheel inputs. A button search includes its gesture variants. Recording must suppress the matched input without running it. Group filtering and bulk toggles apply to the visible category. Validate and save the entire edit atomically. Keep up to 20 binding edits in memory for undo and redo. Reset this history on profile switch and backup replacement.
+
 ### Keyboard and mouse output
 
 - Send key or keyboard shortcut with correct down/up order.

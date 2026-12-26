@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import ApplicationServices
 import Carbon
@@ -31,6 +32,7 @@ import Synchronization
     let loginItem: LoginItemModel
     /// Mouse makers' apps running now, and the connected mice with their hardware settings.
     let companionApps: CompanionAppMonitor
+    @ObservationIgnored private lazy var radialPanel = RadialPanel(mailbox: mailbox, hardware: mouseHardware)
     let mouseHardware: MouseHardware
     let activeLanguage: AppLanguage
     @ObservationIgnored private let systemLanguages: [String]
@@ -134,6 +136,8 @@ import Synchronization
         configureEngine(updated)
         status = .paused
         error = nil
+        undoBindings.removeAll()
+        redoBindings.removeAll()
         configurationReplacementRevision &+= 1
         if languageChanged { languagePreferenceSaved(updated.languagePreference) }
         mouseHardware.refresh()
@@ -218,6 +222,7 @@ import Synchronization
     }
 
     func stop() {
+        radialPanel.close()
         resumeDeadline = nil
         cancelRecording()
         mailbox.stop()
@@ -287,6 +292,7 @@ import Synchronization
             configuration.isEnabled = false
             trySave(paused)
         }
+        radialPanel.refresh()
         if resumeDeadline != nil { resumeIfDue() }
         refreshActionError(update.failed?.failureMessage)
         if let slot = update.lightingSlot, !update.paused, !applyLightingSlot(slot) {
@@ -717,6 +723,36 @@ import Synchronization
         return trySave(updated)
     }
 
+    private var undoBindings: [[Binding]] = []
+    private var redoBindings: [[Binding]] = []
+    var canUndoBindings: Bool { !undoBindings.isEmpty }
+    var canRedoBindings: Bool { !redoBindings.isEmpty }
+
+    func restoreBindings(redo: Bool) {
+        guard let snapshot = redo ? redoBindings.last : undoBindings.last else { return }
+        let current = configuration.bindings
+        var updated = configuration
+        updated.bindings = snapshot
+        guard trySave(updated, recordHistory: false) else { return }
+        if redo {
+            redoBindings.removeLast()
+            undoBindings.append(current)
+        } else {
+            undoBindings.removeLast()
+            redoBindings.append(current)
+        }
+    }
+
+    func setBindings(_ ids: Set<UUID>, enabled: Bool) {
+        var updated = configuration
+        updated.bindings = updated.bindings.map { binding in
+            var result = binding
+            if ids.contains(binding.id) { result.isEnabled = enabled }
+            return result
+        }
+        if updated != configuration { trySave(updated) }
+    }
+
     func delete(_ id: UUID) {
         var updated = configuration
         updated.bindings.removeAll { $0.id == id }
@@ -898,7 +934,7 @@ import Synchronization
         }
     }
 
-    @discardableResult private func trySave(_ updated: Configuration) -> Bool {
+    @discardableResult private func trySave(_ updated: Configuration, recordHistory: Bool = true) -> Bool {
         guard !storageLocked else {
             error = .storageUnreadable
             return false
@@ -909,6 +945,15 @@ import Synchronization
             if configuration.selectedProfileID != updated.selectedProfileID {
                 recording = nil
                 lastRecording = nil
+                undoBindings.removeAll()
+                redoBindings.removeAll()
+                if let profile = updated.selectedProfile {
+                    AccessibilityNotification.Announcement(AppLocalization.string(.profileSelected) + " · " + profile.title).post()
+                }
+            } else if recordHistory && configuration.bindings != updated.bindings {
+                if undoBindings.count == 20 { undoBindings.removeFirst() }
+                undoBindings.append(configuration.bindings)
+                redoBindings.removeAll()
             }
             configuration = updated
             configureEngine(updated)

@@ -12,6 +12,8 @@ Outside current scope: Caps Lock, Fn/Globe and left/right modifier distinction; 
 
 ## Next
 
+Verify the combined [1.5 actions and rule editor](tasks/RADIAL-001.md) on installed builds. Check menu invocation and cancellation, foreground transitions, manual profile feedback, accessibility and upgrades from 1.4.3 and the build 66 checkpoint.
+
 Finish installed checks for [1.5.0 Logitech controls, lighting and quick actions](tasks/LOGI-001.md). The user moved per-app scrolling, new gestures and broader device support to later work. Verify MX thumb-wheel reporting over supported transports before adding independent per-app directions or wheel diversion.
 
 The [device recovery follow-up](tasks/DEVICE-001.md) checks connected G915 behavior and extends experimental support to compatible HID++ 0x8071 keyboards/mice. Build 30 corrects build-28 visible idle-off by explicitly driving power from native idle/activity events. Automatic off and key-press wake are tester-confirmed; finish reconnect/power-cycle/G HUB acceptance; Never remains withheld. Broader brands need a suitable backend; the [reuse audit](research/rgb-lighting.md) records current candidates and limits.

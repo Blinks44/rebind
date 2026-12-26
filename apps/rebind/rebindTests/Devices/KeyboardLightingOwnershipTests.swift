@@ -165,6 +165,30 @@ struct KeyboardLightingOwnershipTests {
         #expect(io.writes.count == restored)
     }
 
+    @Test(arguments: [8, 80]) func wakeWithoutBatterySampleRestoresLastConfirmedOutputOnce(_ level: Int) throws {
+        let io = LightingKeyboard()
+        io.locations = [1, 2]
+        let feature = try lighting(io, ownership: KeyboardLightingOwnership())
+        let policy = try #require(feature.read()?.powerPolicy)
+        let settings = KeyboardLightingSettings(
+            deviceKey: "keyboard", color: 0xFFFFFF, logoColor: 0x0000FF,
+            dimsOnBattery: true, lowBattery: .red, idleTimeout: 60, devicePowerPolicy: policy)
+        #expect(feature.apply(settings, percentage: level, charging: false, canWrite: { true }))
+        let original = io.writes.filter { $0[2] == 10 && $0[3] >> 4 == 1 }.map { Array($0[4...8]) }
+        #expect(original.count == 2)
+        #expect(feature.handleActivity(.idle, canWrite: { true }))
+        io.flags = 0
+        #expect(feature.handleActivity(.active, canWrite: { true }))
+        let before = io.writes.count
+        #expect(feature.apply(settings, percentage: nil, charging: false, background: true, canWrite: { true }))
+        let restored = io.writes.dropFirst(before).filter { $0[2] == 10 && $0[3] >> 4 == 1 }.map { Array($0[4...8]) }
+        #expect(restored == original)
+        #expect(io.brightness == (level == 8 ? 12 : 50))
+        let count = io.writes.count
+        #expect(feature.apply(settings, percentage: nil, charging: false, background: true, canWrite: { true }))
+        #expect(io.writes.count == count)
+    }
+
     @Test func nativeIdleEventsExplicitlySwitchPowerAndWakeWithoutChangingBrightness() throws {
         let io = LightingKeyboard()
         let ownership = KeyboardLightingOwnership()

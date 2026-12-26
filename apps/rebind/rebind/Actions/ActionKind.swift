@@ -1,6 +1,7 @@
 import Foundation
 
 nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
+    case radialMenu, actionSequence
     case keyboardShortcut, navigateBack, navigateForward, volumeUp, volumeDown, toggleMute
     case playPause, nextTrack, previousTrack
     case leftClick, rightClick, middleClick, doubleLeftClick, backClick, forwardClick
@@ -29,6 +30,7 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
     }
 
     var category: Category {
+        if self == .radialMenu || self == .actionSequence { return .automation }
         if self == .doNothing || controlAction != nil { return .rebind }
         if [.copy, .paste, .cut, .undo, .redo, .selectAll, .insertText].contains(self) || modifierAction != nil { return .keyboard }
         if [.screenshotScreen, .screenshotArea, .screenshotTools, .spotlight, .forceQuitWindow, .emojiSymbols, .toggleDock, .openApps]
@@ -52,6 +54,8 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
 
     init(action: RebindAction) {
         switch action {
+        case .radial: self = .radialMenu
+        case .sequence: self = .actionSequence
         case .lockScreen: self = .lockScreen
         case .sleepSystem: self = .sleepSystem
         case .doNothing: self = .doNothing

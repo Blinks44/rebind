@@ -2,6 +2,17 @@
 
 Notable changes to Rebind. Versions follow the app version shown in **About Rebind**.
 
+## 1.5.0 (unreleased)
+
+- Assign a radial menu with four or eight directions to a mouse button, shortcut or supported gesture. Move and release to choose an action, or press Esc to cancel.
+- Combine up to 32 actions in a sequence. Reorder steps, add delays and copy steps from another binding.
+- Find bindings by pressing a key or mouse button. Name and group bindings, check which app uses a rule, enable or disable search results together and undo edits.
+- See the active profile in the menu bar and choose a timed or indefinite pause from one submenu.
+- Change the G603 polling rate over LIGHTSPEED and adjust DPI on supported mice.
+- Save three lighting presets in Rebind for supported Logitech keyboards, set a separate G915 TKL logo color and dim the lights as the battery runs low.
+- Restore the last applied keyboard colors after idle even when the battery reading arrives late.
+- Export a backup before updating if you may return to an earlier version. Older versions cannot read settings saved by 1.5.
+
 ## 1.4.3: 2026-12-25
 
 - Pause bindings for 5, 15, 30 or 60 minutes from the menu bar. Resume early from the menu or window.

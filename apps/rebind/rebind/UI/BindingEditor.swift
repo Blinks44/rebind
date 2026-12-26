@@ -20,6 +20,9 @@ struct BindingEditor: View {
     @State private var file: URL?
     @State private var appleShortcut: AppleShortcutTarget?
     @State private var snippet: String
+    @State private var menu = RadialMenu()
+    @State private var steps: [ActionStep] = []
+    @State private var editingPlan = false
 
     init(model: AppModel, scope: DeviceScope, existing: Binding?, isCopy: Bool = false) {
         self.model = model
@@ -30,6 +33,8 @@ struct BindingEditor: View {
         configurationRevision = model.configurationReplacementRevision
         _draft = State(initialValue: BindingEditorDraft(scope: scope, existing: existing))
         _actionKind = State(initialValue: existing.map(ActionKind.init(binding:)) ?? .keyboardShortcut)
+        if case .radial(let value) = existing?.action { _menu = State(initialValue: value) }
+        if case .sequence(let value) = existing?.action { _steps = State(initialValue: value) }
         let workspace: WorkspaceAction?
         if case .workspace(let value) = existing?.action { workspace = value } else { workspace = nil }
         _application = State(initialValue: workspace?.application)
@@ -62,7 +67,7 @@ struct BindingEditor: View {
                     case .allMice:
                         MouseTriggerEditor(
                             draft: $draft, model: model, record: { record(draft.mouseTarget) },
-                            recordTapOutput: { record(.tapOutput) })
+                            recordTapOutput: { record(.tapOutput) }, radial: actionKind == .radialMenu)
                     case .builtInTrackpad, .magicTrackpad: TrackpadTriggerEditor(draft: $draft, isRecording: model.recording != nil)
                     case .magicMouse: MagicMouseTriggerEditor(draft: $draft, isRecording: model.recording != nil)
                     case .allKeyboards: keyboardTrigger
@@ -71,6 +76,10 @@ struct BindingEditor: View {
                     RuleApplicationField(application: $draft.ruleApplication)
                         .disabled(model.recording != nil)
                     VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            ThemeTextField(title: .ruleName, text: $draft.name)
+                            ThemeTextField(title: .ruleGroup, text: $draft.group)
+                        }.disabled(model.recording != nil)
                         SectionLabel(.bindingNoteTitle)
                         ThemeTextField(title: .bindingNoteTitle, text: $draft.note, prompt: Text(.bindingNotePrompt))
                             .disabled(model.recording != nil)
@@ -133,7 +142,16 @@ struct BindingEditor: View {
             recordingRequest = nil
             draft.selectMouseTarget(draft.mouseTarget)
         }
-        .onChange(of: actionKind) { model.cancelRecording() }
+        .onChange(of: actionKind) {
+            model.cancelRecording()
+            if actionKind == .radialMenu { draft.activation = .press }
+        }
+        .sheet(isPresented: $editingPlan) {
+            ActionPlanEditor(model: model, radial: actionKind == .radialMenu, menu: menu, steps: steps) {
+                menu = $0
+                steps = $1
+            }
+        }
         .onChange(of: draft.activation) { model.cancelRecording() }
         .onChange(of: draft.holdDurationMilliseconds) { model.cancelRecording() }
         .onChange(of: draft.pointerDirection) { model.cancelRecording() }
@@ -184,19 +202,21 @@ struct BindingEditor: View {
                 clear: { draft.trigger = nil }, shortcut: keyboardTriggerShortcut)
             Text(.recordingLimitations).font(Theme.caption).foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            SectionLabel(.activationTitle).padding(.top, 8)
-            ActivationPicker(selection: $draft.activation).frame(maxWidth: .infinity)
-                .disabled(model.recording != nil)
-            if draft.activation == .hold {
-                HoldDurationRow(milliseconds: $draft.holdDurationMilliseconds).disabled(model.recording != nil)
-            }
-            if draft.activation != .press {
-                Text(draft.activation == .hold ? LocalizedStringResource.holdHint : .doublePressHint)
-                    .font(Theme.caption).foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if draft.activation == .hold {
-                TapOutputField(draft: $draft, model: model, record: { record(.tapOutput) })
+            if actionKind != .radialMenu {
+                SectionLabel(.activationTitle).padding(.top, 8)
+                ActivationPicker(selection: $draft.activation).frame(maxWidth: .infinity)
+                    .disabled(model.recording != nil)
+                if draft.activation == .hold {
+                    HoldDurationRow(milliseconds: $draft.holdDurationMilliseconds).disabled(model.recording != nil)
+                }
+                if draft.activation != .press {
+                    Text(draft.activation == .hold ? LocalizedStringResource.holdHint : .doublePressHint)
+                        .font(Theme.caption).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if draft.activation == .hold {
+                    TapOutputField(draft: $draft, model: model, record: { record(.tapOutput) })
+                }
             }
         }
     }
@@ -210,7 +230,19 @@ struct BindingEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel(.actionTitle)
             ActionPickerView(model: model, selection: $actionKind)
-            if actionKind == .keyboardShortcut {
+            if actionKind == .radialMenu || actionKind == .actionSequence {
+                HStack {
+                    if actionKind == .radialMenu {
+                        Text(menu.diagonals ? LocalizedStringResource.planEight : .planFour)
+                        Text(verbatim: "\(menu.directions.filter { menu.slots[$0] != nil }.count)/\(menu.directions.count)")
+                    } else {
+                        Text(.actionSequence)
+                        Text(verbatim: "\(steps.count)")
+                    }
+                    Spacer()
+                    Button(.planEdit) { editingPlan = true }.secondaryButton()
+                }.padding(14).insetSurface()
+            } else if actionKind == .keyboardShortcut {
                 BindingCaptureField(
                     value: draft.output.map(InputLabels.shortcut), target: .output,
                     recording: model.recording, canRecord: model.canRecord,
@@ -264,12 +296,15 @@ struct BindingEditor: View {
     }
 
     private var actionHint: LocalizedStringResource? {
+        if actionKind == .radialMenu { return scope == .allMice && draft.mouseTarget == .mouseTrigger ? .planHold : .planKeys }
+        if actionKind == .actionSequence { return nil }
         if actionKind == .keyboardShortcut {
             return scope == .allMice ? .mouseOutputHelp : scope.isTouchSurface ? .trackpadOutputHelp : nil
         }
         if actionKind == .runAppleShortcut || actionKind.needsWorkspaceParameters { return nil }
         if actionKind == .doNothing { return .doNothingHint }
         if actionKind == .pauseRebind { return .pauseRebindHint }
+        if let slot = actionKind.controlAction?.lightingSlot { return slot == 0 ? .lightingRestoreHint : .lightingPresetHint }
         if actionKind.controlAction != nil { return .switchProfileHint }
         if actionKind == .insertText { return .insertTextHint }
         if actionKind.modifierAction != nil { return .holdModifierHint }
@@ -347,7 +382,9 @@ struct BindingEditor: View {
     }
 
     private var configuredAction: RebindAction? {
-        actionKind.configuredAction(
+        if actionKind == .radialMenu { return menu.isValid ? .radial(menu) : nil }
+        if actionKind == .actionSequence { return steps.isEmpty ? nil : .sequence(steps) }
+        return actionKind.configuredAction(
             shortcut: draft.output, application: application, webAddress: webAddress, file: file,
             appleShortcut: appleShortcut, text: snippet)
     }

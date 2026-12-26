@@ -72,7 +72,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             choice.state = profile.id == configuration.selectedProfileID ? .on : .off
             profiles.addItem(choice)
         }
-        let profile = Self.item(text(.profileTitle), enabled: !model.storageLocked)
+        let activeName = configuration.selectedProfile?.title ?? ""
+        let profileTitle = configuration.profiles.count > 1 ? text(.profileTitle) + " · " + activeName : text(.profileTitle)
+        let profile = Self.item(profileTitle, enabled: !model.storageLocked)
         profile.submenu = profiles
         menu.addItem(profile)
 

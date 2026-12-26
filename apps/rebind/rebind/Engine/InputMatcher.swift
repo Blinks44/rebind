@@ -1,3 +1,5 @@
+import Foundation
+
 nonisolated struct InputEvent: Sendable {
     enum Phase: Sendable { case down, up, drag, scroll, modifiersChanged }
     var trigger: InputTrigger
@@ -14,6 +16,7 @@ nonisolated struct InputEvent: Sendable {
     var motion: PointerMotion?
     /// Quartz Touch subtype; it identifies touch-generated mouse events, not a physical device.
     var isTouchClick = false
+    var location: CGPoint?
 }
 
 nonisolated struct MatchDecision: Equatable, Sendable {
@@ -80,7 +83,7 @@ nonisolated struct InputMatcher: Sendable {
             // click without movement. Hold, double press and held output would be ambiguous.
             if binding.trigger.holdsButton {
                 gestureSources.insert(binding.matchKey.pressSource)
-            } else if binding.activation != .press || binding.holdsOutput {
+            } else if binding.activation != .press || binding.holdsOutput || binding.action.isRadial {
                 ordinarySources.insert(binding.matchKey.pressSource)
             }
             if rules[binding.matchKey] != nil { conflicts.insert(binding.matchKey) }
