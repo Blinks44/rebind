@@ -1,13 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// The shared-color controls from Sketch 66–69, composed inside the existing device card.
+/// Lighting rows use the device card and selectors from Sketch 66–69.
 struct KeyboardLightingControls: View {
     let state: KeyboardLightingState
     let settings: KeyboardLightingSettings
     let battery: DeviceBattery?
     let failed: Bool
     let save: (KeyboardLightingSettings) -> Void
+
+    var saved: KeyboardLightingSettings?
+    var storePreset: ((KeyboardLightingSettings.Preset?, Int) -> Void)?
 
     private var lowBatteryActive: Bool {
         settings.isEnabled && settings.lowBattery != .keepColor
@@ -38,7 +41,7 @@ struct KeyboardLightingControls: View {
                     SettingSlider(
                         title: .lightingBrightness,
                         description: state.isExperimental ? .lightingDeviceBrightnessDescription : .lightingBrightnessDescription,
-                        value: lowBatteryActive ? settings.brightness : max(1, state.brightness),
+                        value: lowBatteryActive || settings.dimsOnBattery == true ? settings.brightness : max(1, state.brightness),
                         values: state.brightnessValues, valueLabel: { .lightingPercentValue($0) }
                     ) { value in
                         var updated = settings
@@ -46,23 +49,31 @@ struct KeyboardLightingControls: View {
                         save(updated)
                     }
                 }
-                HStack {
-                    label(.lightingColor, state.isExperimental ? .lightingDeviceColorDescription : .lightingColorDescription)
-                    ColorPicker(
-                        selection: SwiftUI.Binding(
-                            get: { Self.color(settings.color ?? 0x2CC7E7) },
-                            set: { color in
-                                guard let rgb = Self.rgb(color) else { return }
+                if state.supportsLogoColor, !state.brightnessValues.isEmpty {
+                    Toggle(
+                        isOn: SwiftUI.Binding(
+                            get: { settings.dimsOnBattery == true },
+                            set: { enabled in
                                 var updated = settings
-                                updated.color = rgb
+                                updated.dimsOnBattery = enabled ? true : nil
                                 save(updated)
-                            }), supportsOpacity: false
-                    ) { Text(.lightingColor) }
-                    .labelsHidden()
-                    .accessibilityLabel(Text(.lightingColor))
-                    .accessibilityValue(settings.color.map { String(format: "#%06X", $0) } ?? "")
-                    .help(Text(state.isExperimental ? .lightingDeviceColorDescription : .lightingColorDescription))
-                    .frame(width: 44)
+                            })
+                    ) { label(.lightingDim, .lightingDimHint) }
+                    .toggleStyle(ThemeSwitchStyle())
+                }
+                colorRow(logo: false)
+                if state.supportsLogoColor, let color = settings.color {
+                    Toggle(
+                        isOn: SwiftUI.Binding(
+                            get: { settings.logoColor != nil },
+                            set: { separate in
+                                var updated = settings
+                                updated.logoColor = separate ? color : nil
+                                save(updated)
+                            })
+                    ) { Text(.lightingSeparateLogo).font(Theme.body).frame(maxWidth: .infinity, alignment: .leading) }
+                    .toggleStyle(ThemeSwitchStyle())
+                    if settings.logoColor != nil { colorRow(logo: true) }
                 }
                 if let policy = state.powerPolicy {
                     HStack {
@@ -100,11 +111,74 @@ struct KeyboardLightingControls: View {
                         label: \.label, fillsWidth: true)
                 }
             }
+            if let saved {
+                HStack {
+                    if state.supportsLogoColor, let storePreset {
+                        Menu {
+                            ForEach(KeyboardLightingSettings.presetSlots, id: \.self) { slot in
+                                let preset = saved.presets?[slot]
+                                Menu {
+                                    if let preset {
+                                        Button(.lightingUsePreset) { save(settings.applying(preset)) }
+                                    }
+                                    if let current = settings.currentPreset, settings.isEnabled {
+                                        Button(preset == nil ? LocalizedStringResource.lightingSavePreset : .lightingReplacePreset) {
+                                            storePreset(current, slot)
+                                        }
+                                    }
+                                    if preset != nil {
+                                        Button(.lightingRemovePreset, role: .destructive) { storePreset(nil, slot) }
+                                    }
+                                } label: {
+                                    Text(.lightingSlot(slot))
+                                }
+                            }
+                        } label: {
+                            Text(.lightingFavorites)
+                        }
+                        .fixedSize().disabled((settings.currentPreset == nil || !settings.isEnabled) && saved.presets == nil)
+                    }
+                    Spacer()
+                    Button(.lightingReapply) { save(saved) }.secondaryButton()
+                }
+            }
             if failed {
                 Label(.lightingWriteFailed, systemImage: "exclamationmark.triangle")
                     .font(Theme.caption).foregroundStyle(Theme.warningText)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private func colorRow(logo: Bool) -> some View {
+        let title: LocalizedStringResource = logo ? .lightingLogo : (settings.logoColor == nil ? .lightingColor : .lightingKeys)
+        let hint: LocalizedStringResource =
+            logo
+            ? .lightingLogoHint
+            : (settings.logoColor != nil
+                ? .lightingKeysHint : (state.isExperimental ? .lightingDeviceColorDescription : .lightingColorDescription))
+        let value = SwiftUI.Binding<UInt32?>(
+            get: { logo ? settings.logoColor : settings.color },
+            set: { rgb in
+                var updated = settings
+                if logo { updated.logoColor = rgb } else { updated.color = rgb }
+                save(updated)
+            })
+        return HStack {
+            label(title, hint)
+            if !state.isExperimental {
+                MenuSelector(selection: value, title: title, choices: [0xFFFFFF, 0xFFD8A8, 0x5599FF, 0xFF8844], label: Self.presetName)
+                    .fixedSize()
+            }
+            ColorPicker(
+                selection: SwiftUI.Binding(
+                    get: { Self.color(value.wrappedValue ?? 0x2CC7E7) },
+                    set: { if let rgb = Self.rgb($0) { value.wrappedValue = rgb } }
+                ), supportsOpacity: false
+            ) { Text(title) }
+            .labelsHidden().accessibilityLabel(Text(title))
+            .accessibilityValue(value.wrappedValue.map { String(format: "#%06X", $0) } ?? "")
+            .help(Text(hint)).frame(width: 44)
         }
     }
 
@@ -117,9 +191,19 @@ struct KeyboardLightingControls: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private static func presetName(_ color: UInt32?) -> LocalizedStringResource {
+        switch color {
+        case 0xFFFFFF: .lightingWhite
+        case 0xFFD8A8: .lightingWarmWhite
+        case 0x5599FF: .lightingBlue
+        case 0xFF8844: .lightingAmber
+        default: .lightingPresets
+        }
+    }
+
     static func idleLabel(_ seconds: Int?) -> LocalizedStringResource {
         guard let seconds else { return .lightingIdleDeviceDefault }
-        return seconds < 60 ? .lightingIdleSeconds(seconds) : .lightingIdleMinutes(seconds / 60)
+        return seconds < 60 ? .lightingIdleSeconds(seconds) : .durationMinutes(seconds / 60)
     }
 
     static func color(_ rgb: UInt32) -> Color {

@@ -52,6 +52,19 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
 @MainActor @Observable final class MouseHardware {
 
     private(set) var mice: [ConnectedMouse] = []
+    struct RateControl {
+        let intervals: [Int]
+        var current: Int?
+        var refreshing = false
+        var applying = false
+        var failed = false
+
+        nonisolated static func recognizes(name: String?, product: Int, usb: Bool, slot: UInt8?, keyboard: Bool) -> Bool {
+            usb && slot == 1 && !keyboard && product == 0xC539 && name == "G603 Wireless Gaming Mouse"
+        }
+    }
+
+    private(set) var reportRates: [String: RateControl] = [:]
     private(set) var keyboardLighting: [String: KeyboardLightingState] = [:]
     private(set) var lightingErrors: Set<String> = []
     private(set) var lightingApplying: Set<String> = []
@@ -60,6 +73,10 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     private(set) var externalTrackpadConnected: Bool?
     /// Charges of Logitech devices (mice and keyboards) and of devices macOS reports, by name.
     private(set) var batteries: [DeviceBattery] = []
+
+    var logitechCapabilitySummaries: [String] {
+        sessions.values.flatMap { $0.mice.compactMap(\.capabilitySummary) }.sorted()
+    }
     let bluetoothBattery = BluetoothBatteryMonitor()
     private var logitechAccessories: [String: [ConnectedAccessory]] = [:]
     private var otherInputs: [ConnectedAccessory] = []
@@ -152,8 +169,9 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     /// An initial inventory also supports previews and native layout checks without starting discovery.
     init(
         mice: [ConnectedMouse] = [], accessories: [ConnectedAccessory] = [], lighting: [String: KeyboardLightingState] = [:],
-        batteries: [DeviceBattery] = [], lightingErrors: Set<String> = []
+        batteries: [DeviceBattery] = [], lightingErrors: Set<String> = [], reportRates: [String: RateControl] = [:]
     ) {
+        self.reportRates = reportRates
         self.mice = mice
         otherInputs = accessories
         keyboardLighting = lighting
@@ -237,6 +255,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         devices = [:]
         connectedVendorsChanged([])
         mice = []
+        reportRates = [:]
         keyboardLighting = [:]
         lightingErrors = []
         lightingApplying = []
@@ -283,6 +302,26 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
             probe(location)
         }
         refreshBatteries()
+    }
+
+    func setReportInterval(_ milliseconds: Int, for id: String) {
+        guard let control = reportRates[id], !control.applying, control.intervals.contains(milliseconds),
+            let location = id.split(separator: "#").first.map(String.init),
+            let session = sessions[location], !session.isProbing, canWrite(0x046D, true),
+            let device = session.mice.first(where: { $0.slot == Self.slot(of: id) })
+        else { return }
+        let access = session.writeAccess
+        let revision = access.revision
+        reportRates[id]?.applying = true
+        session.queue.async { [weak self] in
+            let result = device.setReportInterval(milliseconds) { access.allows(gaming: true, revision: revision) }
+            Task { @MainActor in
+                guard let self, self.sessions[location]?.mice.contains(where: { $0 === device }) == true else { return }
+                self.reportRates[id]?.applying = false
+                self.reportRates[id]?.current = result?.currentMilliseconds
+                self.reportRates[id]?.failed = result?.currentMilliseconds != milliseconds
+            }
+        }
     }
 
     /// Writes new settings to every connected mouse of this model.
@@ -456,6 +495,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         mice.removeAll { $0.id.hasPrefix(location + "#") }
         logitechBatteries[location] = nil
         logitechAccessories[location] = nil
+        reportRates = reportRates.filter { !$0.key.hasPrefix(location + "#") }
         keyboardLighting = keyboardLighting.filter { !$0.key.hasPrefix(location + "#") }
         lightingErrors = lightingErrors.filter { !$0.hasPrefix(location + "#") }
         lightingApplying = lightingApplying.filter { !$0.hasPrefix(location + "#") }
@@ -600,6 +640,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
             return
         }
         session.isProbing = true
+        for id in reportRates.keys where id.hasPrefix(location + "#") { reportRates[id]?.refreshing = true }
         let announcedSlot = session.firstSlot
         let slots = retrySlot.map { [$0] } ?? Self.probeOrder(first: announcedSlot)
         session.firstSlot = nil
@@ -705,6 +746,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
     ) {
         guard let session = sessions[location], session.io === io else { return }
         session.isProbing = false
+        for id in reportRates.keys where id.hasPrefix(location + "#") { reportRates[id]?.refreshing = false }
         defer {
             if session.needsProbe {
                 session.needsProbe = false
@@ -718,6 +760,17 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         for (slot, state) in states {
             session.states[slot] = state.merging(previous: session.states[slot])
             let id = "\(location)#\(slot.map(String.init) ?? "direct")"
+            reportRates[id] = nil
+            if let device = logitech.first(where: { $0.slot == slot }), let rate = device.reportRate,
+                RateControl.recognizes(
+                    name: device.name, product: Self.property(session.endpoint, kIOHIDProductIDKey) ?? 0,
+                    usb: Self.transport(of: session.endpoint) == .usb, slot: slot, keyboard: device.isKeyboard),
+                rate.supportedMilliseconds.contains(rate.currentMilliseconds),
+                rate.supportedMilliseconds.allSatisfy({ [1, 2, 4, 8].contains($0) })
+            {
+                reportRates[id] = RateControl(
+                    intervals: rate.supportedMilliseconds, current: rate.currentMilliseconds)
+            }
             keyboardLighting[id] = state.lighting
             if state.lightingWriteFailed { lightingErrors.insert(id) } else { lightingErrors.remove(id) }
         }
@@ -812,6 +865,7 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
         for (location, session) in sessions where session.probed && !session.isProbing && !session.isReadingBattery {
             session.isReadingBattery = true
             let devices = session.mice
+            let applying = lightingApplying
             let io = session.io
             let settings = Dictionary(storedLighting().map { ($0.deviceKey, $0) }, uniquingKeysWith: { first, _ in first })
             let access = session.writeAccess
@@ -820,7 +874,8 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                 let charges = devices.map { device in
                     let charge = device.readBattery()
                     let key = MouseHardwareSettings.deviceKey(vendorID: 0x046D, name: device.name ?? "")
-                    if let preference = settings[key], let lighting = device.lighting {
+                    let id = "\(location)#\(device.slot.map(String.init) ?? "direct")"
+                    if !applying.contains(id), let preference = settings[key], let lighting = device.lighting {
                         _ = lighting.apply(
                             preference, percentage: charge.percentage, charging: charge.charging,
                             background: true, canWrite: { access.allows(gaming: true, revision: revision) })
@@ -1048,6 +1103,10 @@ nonisolated struct ConnectedAccessory: Identifiable, Equatable, Sendable {
                         self.probe(location, firstSlot: report[1])
                     }
                 } else {
+                    Task { @MainActor in
+                        guard let self, let io, self.sessions[location]?.io === io else { return }
+                        self.reportRates["\(location)#\(report[1])"] = nil
+                    }
                     input.receive(connection: connection, generation: generation, index: report[1], down: false, changed: changed)
                 }
                 return

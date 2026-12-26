@@ -36,7 +36,9 @@ import Testing
     @Test func everyControlKindRoundTripsThroughTheCatalog() {
         #expect(ActionKind.doNothing.configuredAction(shortcut: nil) == .doNothing)
         #expect(ActionKind(action: .doNothing) == .doNothing)
-        for kind in [ActionKind.pauseRebind, .nextProfile, .previousProfile] {
+        for kind in [
+            ActionKind.pauseRebind, .nextProfile, .previousProfile, .lightingPreset1, .lightingPreset2, .lightingPreset3, .restoreLighting,
+        ] {
             let action = kind.configuredAction(shortcut: nil)
             #expect(action.map(ActionKind.init(action:)) == kind)
             #expect(kind.category == .rebind)
@@ -58,6 +60,35 @@ import Testing
         #expect(mailbox.state.withLock { !$0.enabled && $0.emergencyPause })
         #expect(mailbox.handle(event(.up), secureInput: false))
         #expect(mailbox.handle(event(.down), secureInput: false) == false)
+    }
+
+    @Test func presetsPersistWithoutHardwareAndDoNotApplyToDisconnectedKeyboards() throws {
+        let store = store()
+        defer { try? FileManager.default.removeItem(at: store.url.deletingLastPathComponent()) }
+        var config = Configuration()
+        let settings = KeyboardLightingSettings(deviceKey: "test", brightness: 50, color: 1, logoColor: 2)
+        config.keyboardLighting = [settings]
+        try store.save(config)
+        let model = AppModel(store: store, sessionAllowsInput: { true })
+        let preset = try #require(settings.currentPreset)
+        model.storeLightingPreset(preset, slot: 1, deviceKey: settings.deviceKey)
+        #expect(try store.load().keyboardLighting.first?.presets == [1: preset])
+        #expect(!model.applyLightingSlot(1))
+        model.storeLightingPreset(nil, slot: 1, deviceKey: settings.deviceKey)
+        #expect(try store.load().keyboardLighting == [settings])
+    }
+
+    @Test func lightingRequestIsBoundedAndCancelledWhenEditing() throws {
+        let mailbox = mailbox(.control(.lightingPreset2))
+        #expect(mailbox.handle(event(.down), secureInput: false))
+        let dispatch = try #require(mailbox.nextAction())
+        mailbox.requestControl(.lightingPreset2, for: dispatch)
+        #expect(mailbox.state.withLock { $0.lightingSlot } == 2)
+        mailbox.setEditing(true)
+        mailbox.requestControl(.restoreLighting, for: dispatch)
+        #expect(mailbox.state.withLock { $0.lightingSlot } == nil)
+        let old = Configuration(schemaVersion: 53, bindings: [binding(.control(.lightingPreset1))])
+        #expect(throws: ConfigurationError.invalid) { try old.migrated() }
     }
 
     @Test func aStaleProfileStepIsDropped() throws {

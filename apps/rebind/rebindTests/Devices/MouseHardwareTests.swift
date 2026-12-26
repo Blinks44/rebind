@@ -131,6 +131,7 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
     var dpi = 1000
     var droppedFeatures: Set<UInt16> = []
     var dropSmartShiftRead = false
+    var supportsThumbWheel = false
     var supportsGestureControls = false
     var dropGestureControlRead = false
 
@@ -146,6 +147,7 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
             let feature = UInt16(bytes[4]) << 8 | UInt16(bytes[5])
             if droppedFeatures.contains(feature) { return nil }
             var features: [UInt16: UInt8] = [0x2110: 0x0E, 0x2201: 0x0F]
+            if supportsThumbWheel { features[0x2150] = 0x0A }
             if supportsGestureControls { features[0x1B04] = 0x09 }
             payload = [features[feature] ?? 0]
         case (0x09, 0):
@@ -154,6 +156,8 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
         case (0x09, 1):
             if dropGestureControlRead { return nil }
             payload = [0x00, 0xC3, 0x00, 0xC4, 0x30]
+        case (0x0A, 0): payload = [0, 20, 0, 120, 1, 0, 0, 0]
+        case (0x0A, 1): payload = [0, 1]
         case (0x0E, 0):
             if dropSmartShiftRead { return nil }
             payload = mode
@@ -173,6 +177,18 @@ private final class MockMouse: HIDPPDeviceIO, @unchecked Sendable {
 }
 
 struct LogitechMouseTests {
+    @Test func optionalWheelDiagnosticsDoNotChangeMouseSettingsOrScheduleRetries() throws {
+        let device = MockMouse()
+        device.supportsThumbWheel = true
+        device.droppedFeatures = [0x8060]
+        let mouse = try #require(LogitechDevice(io: device, slot: 1))
+        #expect(mouse.thumbWheel?.mode == .native)
+        #expect(mouse.capabilitySummary?.contains("20/120") == true)
+        #expect(mouse.reportRate == nil)
+        #expect(!mouse.hasIncompleteRead(in: mouse.read()))
+        #expect(device.writes.isEmpty)
+    }
+
     @Test func aCompanionAppStartingDuringARequestPreventsLaterWrites() throws {
         let device = MockMouse()
         let mouse = try #require(LogitechDevice(io: device, slot: nil))
@@ -368,6 +384,9 @@ private final class MockKeyboard: HIDPPDeviceIO, @unchecked Sendable {
     private(set) var writes = 0
     private(set) var featureQueries: [UInt16] = []
     var kind: UInt8? = 0
+    var supportsReportRate = false
+    var model = "G915"
+    var interval: UInt8 = 1
 
     func performSynchronousOutputReportRequest(
         _ report: Data, timeout: TimeInterval,
@@ -378,14 +397,20 @@ private final class MockKeyboard: HIDPPDeviceIO, @unchecked Sendable {
         switch (bytes[2], bytes[3] >> 4) {
         case (0x00, 0):
             featureQueries.append(UInt16(bytes[4]) << 8 | UInt16(bytes[5]))
-            let features: [UInt16: UInt8] = [0x0005: 0x03, 0x1004: 0x05]
+            var features: [UInt16: UInt8] = [0x0005: 0x03, 0x1004: 0x05]
+            if supportsReportRate { features[0x8060] = 0x06 }
             payload = [features[UInt16(bytes[4]) << 8 | UInt16(bytes[5])] ?? 0]
         case (0x03, 0): payload = [4]
-        case (0x03, 1): payload = Array("G915".utf8)
+        case (0x03, 1): payload = Array(model.utf8)
         case (0x03, 2):
             guard let kind else { return nil }
             payload = [kind]
         case (0x05, 1): payload = [45, 0x04, 0x00]
+        case (0x06, 0): payload = [0x8B]
+        case (0x06, 1): payload = [interval]
+        case (0x06, 2):
+            writes += 1
+            interval = bytes[4]
         default:
             writes += 1
             return nil
@@ -396,6 +421,32 @@ private final class MockKeyboard: HIDPPDeviceIO, @unchecked Sendable {
 }
 
 struct LogitechKeyboardTests {
+    @Test func rateWriteChecksLiveIdentityAndDoesNotTouchOtherFeatures() throws {
+        let mouse = MockKeyboard()
+        mouse.kind = DeviceName.Kind.mouse.rawValue
+        mouse.model = "G603"
+        mouse.supportsReportRate = true
+        let device = try #require(LogitechDevice(io: mouse, slot: 1))
+        #expect(device.setReportInterval(2) { false } == nil)
+        #expect(device.setReportInterval(2) { true }?.currentMilliseconds == 2)
+        mouse.model = "G815"
+        #expect(device.setReportInterval(4) { true } == nil)
+        #expect(mouse.interval == 2)
+        #expect(mouse.writes == 1)
+    }
+
+    @Test func reportIntervalIsCachedWithoutKeyboardControlQueries() throws {
+        let keyboard = MockKeyboard()
+        keyboard.supportsReportRate = true
+        let device = try #require(LogitechDevice(io: keyboard, slot: 1))
+        #expect(device.setReportInterval(2) { true } == nil)
+        #expect(device.reportRate?.supportedMilliseconds == [1, 2, 4, 8])
+        #expect(device.capabilitySummary?.contains("report interval 1 ms") == true)
+        #expect(device.thumbWheel == nil)
+        #expect(keyboard.featureQueries == [0x0005, 0x1004, 0x8071, 0x8060])
+        #expect(keyboard.writes == 0)
+    }
+
     @Test func aKeyboardWithoutLightingRetainsBatteryOnlyBehavior() throws {
         let keyboard = MockKeyboard()
         let device = try #require(LogitechDevice(io: keyboard, slot: 2))
@@ -404,7 +455,7 @@ struct LogitechKeyboardTests {
         #expect(state.isKeyboard && state.name == "G915" && state.batteryPercentage == 45 && !state.hasSettings)
         _ = device.apply(MouseHardwareSettings(deviceKey: "k", dpi: 1600, usesGestureButton: true))
         #expect(device.isGestureButtonDiverted == false)
-        #expect(keyboard.featureQueries == [0x0005, 0x1004, 0x8071])
+        #expect(keyboard.featureQueries == [0x0005, 0x1004, 0x8071, 0x8060])
         #expect(keyboard.writes == 0)
     }
 
@@ -414,5 +465,26 @@ struct LogitechKeyboardTests {
         io.kind = kind
         #expect(LogitechDevice(io: io, slot: 1) == nil)
         #expect(io.featureQueries == [0x0005])
+    }
+}
+
+struct ReportRateControlTests {
+    @Test func presetsOnlyOfferAdvertisedSensorSteps() {
+        let state = LogitechDeviceState(dpi: 1050, supportedDPI: [400, 800, 1050, 1300, 1600])
+        #expect(state.dpiPresets == [400, 800, 1600])
+        #expect(LogitechDeviceState().dpiPresets.isEmpty)
+    }
+
+    @Test func onlyG603ExposesRateControls() {
+        let supports = MouseHardware.RateControl.recognizes
+        let name = "G603 Wireless Gaming Mouse"
+        #expect(supports(name, 0xC539, true, 1, false))
+        #expect(!supports("G915 TKL LIGHTSPEED Wireless RGB Mechanical Gaming Keyboard", 0xC545, true, 1, true))
+        #expect(!supports(name, 0xC539, false, 1, false))
+        #expect(!supports(name, 0xC539, true, nil, false))
+        #expect(!supports(name, 0xC539, true, 2, false))
+        #expect(!supports(name, 0xC539, true, 1, true))
+        #expect(!supports(name, 0xC52B, true, 1, false))
+        #expect(!supports(name + " X", 0xC539, true, 1, false))
     }
 }

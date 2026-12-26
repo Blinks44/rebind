@@ -14,6 +14,7 @@ private final class LightingKeyboard: HIDPPDeviceIO {
     var rejectsWake = false
     var brightnessInfo: [UInt8] = [0, 100, 5, 3, 0, 0, 0]
     var illumination = true
+    var locations: [UInt8] = [1, 1]
     var supportsDisabled = false
     var supportsPowerModes = true
     var rejectsPolicyRead = false
@@ -43,7 +44,7 @@ private final class LightingKeyboard: HIDPPDeviceIO {
             if b[4] == 255 {
                 payload = [255, 0, 2, 0, 0, 0, 0, 0]
             } else if b[5] == 255 {
-                payload = [b[4], 0, 0, 1, supportsDisabled ? 2 : 1, 0, 0, 0]
+                payload = [b[4], 0, 0, locations[Int(b[4])], supportsDisabled ? 2 : 1, 0, 0, 0]
             } else {
                 payload = [b[4], b[5], 0, supportsDisabled && b[5] == 1 ? 0 : 1, 0, 0, 0, 0]
             }
@@ -85,6 +86,37 @@ private final class LightingKeyboard: HIDPPDeviceIO {
 }
 
 struct KeyboardLightingOwnershipTests {
+    @Test(arguments: [[UInt8(2), 1], [1, 2]])
+    func colorsFollowLocationsAndChargingRestoresThePreset(locations: [UInt8]) throws {
+        let io = LightingKeyboard()
+        io.locations = locations
+        let feature = try lighting(io, ownership: KeyboardLightingOwnership())
+        #expect(feature.read()?.supportsLogoColor == true)
+        let settings = KeyboardLightingSettings(
+            deviceKey: "test", brightness: 100, color: 0x112233,
+            logoColor: 0x445566, dimsOnBattery: true, lowBattery: .red)
+        #expect(feature.apply(settings, percentage: 9, charging: false, canWrite: { true }))
+        #expect(io.brightness == 12)
+        #expect(feature.apply(settings, percentage: 9, charging: true, background: true, canWrite: { true }))
+        #expect(io.brightness == 100)
+        let effects = io.writes.filter { $0[2] == 10 && $0[3] >> 4 == 1 }
+        #expect(effects.count == 4)
+        for write in effects.prefix(2) { #expect(Array(write[6...8]) == [255, 0, 0]) }
+        for write in effects.suffix(2) {
+            let expected: [UInt8] = locations[Int(write[4])] == 2 ? [0x44, 0x55, 0x66] : [0x11, 0x22, 0x33]
+            #expect(Array(write[6...8]) == expected)
+        }
+    }
+
+    @Test func ambiguousZoneLocationsNeverAcceptSeparateColors() throws {
+        let io = LightingKeyboard()
+        let feature = try lighting(io, ownership: KeyboardLightingOwnership())
+        #expect(feature.read()?.supportsLogoColor == false)
+        let settings = KeyboardLightingSettings(deviceKey: "test", color: 1, logoColor: 2)
+        #expect(!feature.apply(settings, percentage: 100, charging: false, canWrite: { true }))
+        #expect(io.writes.isEmpty)
+    }
+
     @Test func idleTimeoutUsesNativeTimerAndDeviceDefaultRestoresCapturedPolicy() throws {
         let io = LightingKeyboard()
         let ownership = KeyboardLightingOwnership()

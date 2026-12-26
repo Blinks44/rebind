@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated struct Configuration: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 53
+    static let currentSchemaVersion = 54
     static let maximumProfiles = 20
     static let maximumExcludedApplications = 50
     var schemaVersion: Int
@@ -115,7 +115,8 @@ nonisolated struct Configuration: Codable, Equatable, Sendable {
             try validate()
             return self
         }
-        guard schemaVersion >= 48 || keyboardLighting.allSatisfy({ $0.idleTimeout == nil && $0.devicePowerPolicy == nil }),
+        guard schemaVersion >= 54 || keyboardLighting.allSatisfy({ $0.logoColor == nil && $0.presets == nil && $0.dimsOnBattery == nil }),
+            schemaVersion >= 48 || keyboardLighting.allSatisfy({ $0.idleTimeout == nil && $0.devicePowerPolicy == nil }),
             schemaVersion >= 47 || keyboardLighting.allSatisfy({ KeyboardLightingSettings.brightnessValues.contains($0.brightness) }),
             schemaVersion >= 46 || keyboardLighting.isEmpty,
             schemaVersion >= 41 || deviceNames.isEmpty,
@@ -384,7 +385,8 @@ nonisolated extension Binding {
         case .sleepSystem: introduced(in: 18, true)
         case .lockScreen: introduced(in: 19, true)
         case .windowCycle: introduced(in: 20, true)
-        case .doNothing, .control, .text, .modifier: introduced(in: 34, true)
+        case .control(let action): introduced(in: action.lightingSlot == nil ? 34 : 54, true)
+        case .doNothing, .text, .modifier: introduced(in: 34, true)
         }
         return version
     }

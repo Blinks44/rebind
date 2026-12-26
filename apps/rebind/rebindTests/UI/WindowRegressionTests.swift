@@ -34,24 +34,30 @@ import Testing
     @Test func settingsRequestIsConsumedInTheMainWindowBeforeAndAfterAttachment() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "RebindRouteTest-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = AppModel(
-            store: ConfigurationStore(url: directory.appending(path: "configuration.json")),
-            loadConfiguration: false, readPermissions: { InputPermissions() })
+        let store = ConfigurationStore(url: directory.appending(path: "configuration.json"))
+        var configuration = Configuration()
+        configuration.hasCompletedSetup = true
+        try store.save(configuration)
+        let model = AppModel(store: store, readPermissions: { InputPermissions() })
         model.requestedDestination = .settings(.language)
         let controller = NSHostingController(rootView: ContentView(model: model, persistsWindowSelection: false))
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.setContentSize(NSSize(width: 1080, height: 720))
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(model.requestedDestination == nil)
-        #expect(model.settingsSection == .language)
-        // Devices is requested with the window already alive, including repeated menu actions.
-        for _ in 0..<2 {
-            model.requestedDestination = .devices
-            try await Task.sleep(for: .milliseconds(100))
+        func verifyRequestConsumed() async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while model.requestedDestination != nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
             #expect(model.requestedDestination == nil)
             #expect(model.settingsSection == .language)
+        }
+        try await verifyRequestConsumed()
+        // Repeat as soon as the previous request is consumed, even within one display frame.
+        for _ in 0..<2 {
+            model.requestedDestination = .devices
+            try await verifyRequestConsumed()
         }
     }
 

@@ -38,13 +38,14 @@ struct LightingTests {
         io.responseProvider = { report in
             let b = [UInt8](report)
             if b[4] == 255 { return self.reply(report, [255, 0, 2, 0, 0, 0, 0, 0]) }
-            if b[5] == 255 { return self.reply(report, [b[4], 0, 0, 1, 2, 0, 0, 0]) }
+            if b[5] == 255 { return self.reply(report, [b[4], 0, 0, 2 - b[4], 2, 0, 0, 0]) }
             let id: UInt8 = b[4] == b[5] ? 1 : 0x0A
             return self.reply(report, [b[4], b[5], 0, id, 0, 0, 0, 0])
         }
         let transport = try #require(HIDPPTransport(device: io, deviceIndex: 1))
         let rgb = RGBEffects(transport: transport, featureIndex: 10)
         let zones = try #require(rgb.zones())
+        #expect(zones.map(\.location) == [2, 1])
         #expect(zones.map(\.staticEffect) == [0, 1])
         #expect(zones.map(\.breathingEffect) == [1, 0])
         let parameters = try #require(RGBEffects.colorParameters(0x2080FF, zone: zones[1], breathing: false))

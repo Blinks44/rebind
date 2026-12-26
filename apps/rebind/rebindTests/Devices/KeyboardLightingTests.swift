@@ -5,6 +5,59 @@ import Testing
 @testable import rebind
 
 struct KeyboardLightingTests {
+    @Test func dimmingNeverRaisesBrightnessOrChangesColors() {
+        var settings = KeyboardLightingSettings(deviceKey: "test", brightness: 100, color: 1, logoColor: 2, dimsOnBattery: true)
+        for (percentage, brightness) in [(0, 12), (9, 12), (10, 25), (19, 25), (20, 100), (100, 100)] {
+            let output = settings.output(percentage: percentage, charging: false, supportsBlinking: true)
+            #expect(output.brightness == brightness && output.logoColor == 2 && output.color == 1)
+        }
+        #expect(settings.output(percentage: 1, charging: true, supportsBlinking: false).brightness == 100)
+        #expect(settings.output(percentage: nil, charging: false, supportsBlinking: false).brightness == 100)
+        settings.brightness = 12
+        #expect(settings.output(percentage: 15, charging: false, supportsBlinking: false).brightness == 12)
+    }
+
+    @Test func logoFollowsKeysUntilSeparatedAndRestoresAfterLowBattery() {
+        var settings = KeyboardLightingSettings(deviceKey: "test", color: 0x123456, lowBattery: .red)
+        #expect(settings.output(percentage: nil, charging: false, supportsBlinking: false).color(forLocation: 2) == settings.color)
+        settings.logoColor = 0xFEDCBA
+        let low = settings.output(percentage: 4, charging: false, supportsBlinking: false)
+        #expect(low.color(forLocation: 1) == 0xFF0000 && low.color(forLocation: 2) == 0xFF0000)
+        let recovered = settings.output(percentage: 4, charging: true, supportsBlinking: true)
+        #expect(recovered.color(forLocation: 1) == 0x123456)
+        #expect(recovered.color(forLocation: 2) == 0xFEDCBA)
+    }
+
+    @Test func schema53PreservesSharedColorAndRejectsFutureFields() throws {
+        var old = Configuration(schemaVersion: 53)
+        old.keyboardLighting = [.init(deviceKey: "test", color: 0xAAEEFF)]
+        let migrated = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(old)).migrated()
+        #expect(migrated.keyboardLighting == old.keyboardLighting)
+        old.keyboardLighting[0].logoColor = 1
+        #expect(throws: ConfigurationError.invalid) { try old.migrated() }
+    }
+
+    @Test func presetsPreservePoliciesAndValidateRanges() throws {
+        var settings = KeyboardLightingSettings(deviceKey: "test", brightness: 25, color: 1, logoColor: 2, lowBattery: .red)
+        let preset = try #require(settings.currentPreset)
+        settings.presets = [1: preset]
+        var config = Configuration()
+        config.keyboardLighting = [settings]
+        try config.validate()
+        #expect(try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(config)) == config)
+        settings.isEnabled = false
+        settings.color = 3
+        settings.brightness = 100
+        let applied = settings.applying(preset)
+        #expect(applied.isEnabled && applied.currentPreset == preset && applied.lowBattery == .red)
+        settings.presets = [4: preset]
+        #expect(!settings.isValid)
+        settings.presets = nil
+        settings.color = nil
+        #expect(!settings.isValid)
+        #expect(!KeyboardLightingSettings.Preset(color: 1, logoColor: 0xFFFFFF + 1, brightness: 50).isValid)
+    }
+
     @Test(arguments: [nil, 0, 9, 10, 100] as [Int?], [true, false])
     func batteryTransitionsRestoreSavedColorAndBrightness(percentage: Int?, charging: Bool) {
         let settings = KeyboardLightingSettings(
@@ -74,7 +127,7 @@ struct KeyboardLightingTests {
     @MainActor @Test func idleMenuLabelsMinutesAndDeviceDefault() {
         #expect(KeyboardLightingControls.idleLabel(nil) == .lightingIdleDeviceDefault)
         #expect(KeyboardLightingControls.idleLabel(30) == .lightingIdleSeconds(30))
-        #expect(KeyboardLightingControls.idleLabel(300) == .lightingIdleMinutes(5))
+        #expect(KeyboardLightingControls.idleLabel(300) == .durationMinutes(5))
     }
 
     @MainActor @Test func colorWellConvertsSRGBWithoutAlpha() throws {

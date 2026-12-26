@@ -77,6 +77,8 @@ nonisolated final class EngineMailbox: Sendable {
         var emergencyPause = false
         /// Profile steps requested by rules, applied by the UI model: +1 next, -1 previous.
         var profileStep = 0
+        // Only the latest requested lighting state needs to reach the hardware.
+        var lightingSlot: Int?
         var retryID: UInt64 = 0
         var diagnostics = InputDiagnostics()
         var profileID = RuleProfile.defaultID
@@ -123,6 +125,7 @@ nonisolated final class EngineMailbox: Sendable {
 
         /// Invalidates dispatched and waiting work. Presses already swallowed keep their release.
         mutating func cancelQueuedWork() {
+            lightingSlot = nil
             actionRevision &+= 1
             smoothScrollingRevision &+= 1
             pending.removeAll(keepingCapacity: true)
@@ -596,6 +599,8 @@ nonisolated final class EngineMailbox: Sendable {
                 $0.pause()
             case .nextProfile: $0.profileStep += 1
             case .previousProfile: $0.profileStep -= 1
+            case .lightingPreset1, .lightingPreset2, .lightingPreset3, .restoreLighting:
+                $0.lightingSlot = action.lightingSlot
             }
         }
         signalWork()

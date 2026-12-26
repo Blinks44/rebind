@@ -76,20 +76,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         profile.submenu = profiles
         menu.addItem(profile)
 
-        menu.addItem(
-            item(
-                text(configuration.isEnabled ? .pauseBindings : .resumeBindings), #selector(toggleBindings),
-                enabled: !(model.storageLocked && !configuration.isEnabled)))
-        if configuration.isEnabled && !model.storageLocked {
-            let pause = Self.item(text(.pauseBindingsFor), enabled: true)
-            let durations = NSMenu()
-            for minutes in [5, 15, 30, 60] {
-                let choice = item(text(.lightingIdleMinutes(minutes)), #selector(pauseFor(_:)))
-                choice.tag = minutes
-                durations.addItem(choice)
+        if configuration.isEnabled {
+            let pause = Self.item(text(.pauseBindings), enabled: true)
+            let choices = NSMenu()
+            choices.autoenablesItems = false
+            if !model.storageLocked {
+                for minutes in [5, 15, 30, 60] {
+                    let choice = item(text(.durationMinutes(minutes)), #selector(pauseFor(_:)))
+                    choice.tag = minutes
+                    choices.addItem(choice)
+                }
+                choices.addItem(.separator())
             }
-            pause.submenu = durations
+            choices.addItem(item(text(.pauseUntilResumed), #selector(pauseIndefinitely)))
+            pause.submenu = choices
             menu.addItem(pause)
+        } else {
+            menu.addItem(item(text(.resumeFromMenu), #selector(resumeBindings), enabled: !model.storageLocked))
         }
         let settings = item(text(.settingsTitle), #selector(openSettingsWindow))
         settings.keyEquivalent = ","
@@ -108,6 +111,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 menu.addItem(row)
             }
         }
+        addLightingMenus(to: menu, language: language)
         let speeds = pointerSpeedItems(language: language)
         if !speeds.isEmpty {
             menu.addItem(.separator())
@@ -219,12 +223,86 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if let id = sender.representedObject as? UUID { model.selectProfile(id) }
     }
 
+    private func addLightingMenus(to menu: NSMenu, language: AppLanguage) {
+        let configuration = model.configuration
+        func text(_ resource: LocalizedStringResource) -> String { AppLocalization.string(resource, language: language) }
+        var hasLightingSection = false
+        for keyboard in model.mouseHardware.accessories where keyboard.kind == .keyboard {
+            guard let state = model.mouseHardware.keyboardLighting[keyboard.id], state.supportsLogoColor,
+                let saved = configuration.keyboardLighting.first(where: { $0.deviceKey == keyboard.deviceKey })
+            else { continue }
+            if !hasLightingSection {
+                menu.addItem(.separator())
+                menu.addItem(.sectionHeader(title: text(.lightingTitle)))
+                hasLightingSection = true
+            }
+            let enabled =
+                !model.storageLocked && !model.mouseHardware.lightingApplying.contains(keyboard.id)
+                && model.companionApps.controller(ofVendor: keyboard.vendorID, gaming: true) == nil
+            let name = configuration.deviceName(for: keyboard.deviceKey, original: keyboard.name)
+            let parent = Self.item(name, enabled: enabled)
+            let submenu = NSMenu()
+            submenu.autoenablesItems = false
+            if model.mouseHardware.lightingErrors.contains(keyboard.id) {
+                submenu.addItem(Self.item(text(.lightingWriteFailed), enabled: false))
+            }
+            submenu.addItem(.sectionHeader(title: text(.lightingBrightness)))
+            for value in [0] + state.brightnessValues {
+                let title = value == 0 ? LocalizedStringResource.turnOff : .lightingPercentValue(value)
+                let choice = item(text(title), #selector(changeBrightness(_:)), enabled: enabled)
+                choice.representedObject = keyboard
+                choice.tag = value
+                choice.state = state.brightness == value ? .on : .off
+                submenu.addItem(choice)
+            }
+            submenu.addItem(.separator())
+            func add(_ title: LocalizedStringResource, slot: Int) {
+                let child = item(text(title), #selector(applyLightingChoice(_:)), enabled: enabled)
+                child.representedObject = keyboard
+                child.tag = slot
+                submenu.addItem(child)
+            }
+            for slot in KeyboardLightingSettings.presetSlots where saved.presets?[slot] != nil {
+                add(.lightingSlot(slot), slot: slot)
+            }
+            if saved.presets?.isEmpty == false { submenu.addItem(.separator()) }
+            add(.lightingReapply, slot: 0)
+            parent.submenu = submenu
+            menu.addItem(parent)
+        }
+    }
+
+    @objc private func changeBrightness(_ sender: NSMenuItem) {
+        guard let keyboard = sender.representedObject as? ConnectedAccessory,
+            model.mouseHardware.accessories.contains(where: { $0.id == keyboard.id && $0.deviceKey == keyboard.deviceKey }),
+            let state = model.mouseHardware.keyboardLighting[keyboard.id], state.supportsLogoColor,
+            sender.tag == 0 || state.brightnessValues.contains(sender.tag),
+            model.companionApps.controller(ofVendor: keyboard.vendorID, gaming: true) == nil,
+            var saved = model.configuration.keyboardLighting.first(where: { $0.deviceKey == keyboard.deviceKey })
+        else { return }
+        saved.isEnabled = sender.tag > 0
+        if saved.isEnabled { saved.brightness = sender.tag }
+        model.setKeyboardLighting(saved)
+    }
+
+    @objc private func applyLightingChoice(_ sender: NSMenuItem) {
+        guard let keyboard = sender.representedObject as? ConnectedAccessory else { return }
+        if !model.applyLightingSlot(sender.tag, for: keyboard) {
+            model.refreshActionError(.lightingActionUnavailable)
+        }
+    }
+
     @objc private func pauseFor(_ sender: NSMenuItem) {
         model.pauseBindings(for: .seconds(sender.tag * 60))
     }
 
-    @objc private func toggleBindings() {
-        model.setEnabled(!model.configuration.isEnabled)
+    @objc private func pauseIndefinitely() {
+        if model.configuration.isEnabled { model.setEnabled(false) }
+    }
+
+    @objc private func resumeBindings() {
+        guard !model.configuration.isEnabled, !model.storageLocked else { return }
+        model.setEnabled(true)
     }
 
     @objc private func openSettingsWindow() { showSettings() }

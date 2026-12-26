@@ -1,6 +1,6 @@
 # Rebind: roadmap
 
-Updated 2026-12-25. [STATE](STATE.md) indexes current work; [SPEC](SPEC.md) owns behavior and [CAPABILITIES](CAPABILITIES.md) owns evidence. Builds and general confirmations do not establish every hardware/platform case.
+Updated 2026-12-26. [STATE](STATE.md) indexes current work; [SPEC](SPEC.md) owns behavior and [CAPABILITIES](CAPABILITIES.md) owns evidence. Builds and general confirmations do not establish every hardware/platform case.
 
 ## Current release scope
 
@@ -11,6 +11,8 @@ The pre-release [copy audit](tasks/REL-004-release-copy-and-documentation-audit.
 Outside current scope: Caps Lock, Fn/Globe and left/right modifier distinction; modifier-only triggers; ordinary primary/secondary mouse buttons as triggers (except attributed Magic Mouse two/three-finger clicks); physical-device rules, automatic profiles and touch swipes/pinch/rotation. Pointer speed/acceleration remain macOS settings; supported Logitech sensor DPI is a separate hardware feature. [INPUT-015](tasks/INPUT-015-touch-release-scope.md) owns the settled finite touch decision.
 
 ## Next
+
+Finish installed checks for [1.5.0 Logitech controls, lighting and quick actions](tasks/LOGI-001.md). The user moved per-app scrolling, new gestures and broader device support to later work. Verify MX thumb-wheel reporting over supported transports before adding independent per-app directions or wheel diversion.
 
 The [device recovery follow-up](tasks/DEVICE-001.md) checks connected G915 behavior and extends experimental support to compatible HID++ 0x8071 keyboards/mice. Build 30 corrects build-28 visible idle-off by explicitly driving power from native idle/activity events. Automatic off and key-press wake are tester-confirmed; finish reconnect/power-cycle/G HUB acceptance; Never remains withheld. Broader brands need a suitable backend; the [reuse audit](research/rgb-lighting.md) records current candidates and limits.
 

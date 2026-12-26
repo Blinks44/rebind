@@ -107,6 +107,10 @@ extension ActionKind {
         case .pauseRebind: .pauseRebindAction
         case .nextProfile: .nextProfileAction
         case .previousProfile: .previousProfileAction
+        case .lightingPreset1: .lightingPresetAction(1)
+        case .lightingPreset2: .lightingPresetAction(2)
+        case .lightingPreset3: .lightingPresetAction(3)
+        case .restoreLighting: .lightingReapply
         }
     }
 }
@@ -260,6 +264,7 @@ extension ActionKind {
         case .nextDisplay: "rectangle.2.swap"
         case .pauseRebind: "pause"
         case .nextProfile, .previousProfile: "square.on.square"
+        case .lightingPreset1, .lightingPreset2, .lightingPreset3, .restoreLighting: "lightbulb"
         }
     }
 }

@@ -65,7 +65,8 @@ struct DevicesView: View {
                     ForEach(mice) { mouse in
                         let lighting = model.mouseHardware.keyboardLighting[mouse.id]
                         MouseCard(
-                            mouse: mouse, stored: model.configuration.mouseHardware.first { $0.deviceKey == mouse.deviceKey },
+                            mouse: mouse, hardwareService: model.mouseHardware,
+                            stored: model.configuration.mouseHardware.first { $0.deviceKey == mouse.deviceKey },
                             hardwareLocked: controller(of: mouse) != nil,
                             name: model.configuration.deviceName(for: mouse.deviceKey, original: mouse.name),
                             battery: model.mouseHardware.batteries.first { $0.id == mouse.id },
@@ -95,7 +96,11 @@ struct DevicesView: View {
                                         settings: lightingSettings(for: device, state: lighting),
                                         battery: model.mouseHardware.batteries.first { $0.id == device.id },
                                         failed: model.mouseHardware.lightingErrors.contains(device.id),
-                                        save: model.setKeyboardLighting
+                                        save: model.setKeyboardLighting,
+                                        saved: model.configuration.keyboardLighting.first { $0.deviceKey == device.deviceKey },
+                                        storePreset: { preset, slot in
+                                            model.storeLightingPreset(preset, slot: slot, deviceKey: device.deviceKey)
+                                        }
                                     )
                                     .disabled(model.companionApps.controller(ofVendor: device.vendorID, gaming: true) != nil)
                                 }
@@ -124,7 +129,7 @@ struct DevicesView: View {
         settings.isEnabled = state.isEnabled
         let battery = model.mouseHardware.batteries.first { $0.id == device.id }
         let overridden = settings.lowBattery != .keepColor && battery.map { $0.percentage < 10 && !$0.isCharging } == true
-        if state.brightness > 0, !overridden { settings.brightness = state.brightness }
+        if state.brightness > 0, !overridden, settings.dimsOnBattery != true { settings.brightness = state.brightness }
         return settings
     }
 
@@ -145,6 +150,7 @@ struct DevicesView: View {
 /// One mouse: its name and battery, the hardware settings it reports, then smooth scrolling.
 private struct MouseCard: View {
     let mouse: ConnectedMouse
+    let hardwareService: MouseHardware
     let stored: MouseHardwareSettings?
     /// A companion app rewrites the hardware settings; smooth scrolling is Rebind's own.
     let hardwareLocked: Bool
@@ -181,6 +187,18 @@ private struct MouseCard: View {
                         if let dpi = hardware.dpi {
                             separator
                             pointerSpeed(dpi: dpi, supported: hardware.supportedDPI)
+                            let presets = hardware.dpiPresets
+                            if presets.count > 1 {
+                                HStack {
+                                    Text(.devicesDPIPresets).font(Theme.body)
+                                    Spacer()
+                                    MenuSelector(
+                                        selection: SwiftUI.Binding(get: { dpi }, set: saveDPI),
+                                        title: .devicesDPIPresets, choices: presets, label: { .devicesDPIValue($0) }
+                                    )
+                                    .fixedSize()
+                                }.padding(.top, 12)
+                            }
                         }
                         if hardware.hasGestureButton {
                             separator
@@ -196,6 +214,7 @@ private struct MouseCard: View {
                     }
                     .disabled(hardwareLocked)
                 }
+                PollingRateRow(hardware: hardwareService, id: mouse.id).disabled(lightingLocked)
                 separator
                 smoothScrolling
                 if let lighting, let lightingSettings {
@@ -302,11 +321,13 @@ private struct MouseCard: View {
         SettingSlider(
             title: .devicesPointerSpeed, description: .devicesPointerSpeedDescription, value: dpi,
             values: supported, valueLabel: { .devicesDPIValue($0) },
-            commit: { value in
-                var updated = settings
-                updated.dpi = value
-                save(updated)
-            })
+            commit: saveDPI)
+    }
+
+    private func saveDPI(_ value: Int) {
+        var updated = settings
+        updated.dpi = value
+        save(updated)
     }
 
     private func toggle(
@@ -344,5 +365,41 @@ extension WheelMode {
         case .alwaysClick: .wheelModeAlwaysClick
         case .alwaysFreeSpin: .wheelModeAlwaysFreeSpin
         }
+    }
+}
+
+private struct PollingRateRow: View {
+    let hardware: MouseHardware
+    let id: String
+
+    var body: some View {
+        if let rate = hardware.reportRates[id] {
+            Theme.separator.frame(height: 1).padding(.vertical, 16)
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(.devicesPollingRate).font(Theme.body).foregroundStyle(Theme.textPrimary)
+                    Text(
+                        rate.failed ? LocalizedStringResource.devicesRateFailed : .devicesRateHint
+                    )
+                    .font(Theme.caption).foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                MenuSelector(
+                    selection: SwiftUI.Binding(
+                        get: { rate.current },
+                        set: { value in
+                            if let value { hardware.setReportInterval(value, for: id) }
+                        }), title: .devicesPollingRate, choices: rate.intervals.map(Optional.some),
+                    label: Self.label
+                )
+                .fixedSize().disabled(rate.applying || rate.refreshing)
+            }
+        }
+    }
+
+    private static func label(_ milliseconds: Int?) -> LocalizedStringResource {
+        guard let milliseconds, milliseconds > 0 else { return .devicesRateUnknown }
+        return .devicesRateValue(1000 / milliseconds)
     }
 }

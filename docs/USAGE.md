@@ -14,9 +14,19 @@ A binding works in all apps unless you select one in the editor. An app-specific
 
 ## Temporary pause, battery warnings and window undo
 
-- Choose **Pause for** in the Rebind menu bar menu and select 5, 15, 30 or 60 minutes. You can resume early. Quitting Rebind or replacing the configuration cancels the timer and leaves bindings paused.
+- In the menu bar, choose **Pause** and select 5, 15, 30 or 60 minutes, or **Until I resume**. Choose **Resume** to turn bindings back on at any time. Quitting Rebind or replacing the configuration cancels the timer and leaves bindings paused.
 - When battery display is enabled, an exclamation mark appears beside the menu bar icon if any reported level is at or below 15% and the device is not charging. Hover for names and levels. Sleeping devices can retain their last reported charge.
 - Assign **Undo Last Window Layout** in the Windows category. It restores one successful Rebind move or resize in the current session. Focus the same window and leave its position, size and display arrangement unchanged. Undo does not affect edits inside the app.
+
+## Logitech controls in 1.5
+
+Open **Devices** with the device awake. Quit G HUB before changing settings it controls.
+
+- **G603 over LIGHTSPEED.** Choose a supported DPI preset or use the slider. Polling rate offers the intervals reported by the mouse. Rebind checks the rate after a change. The mouse can reset it on reconnect. Keyboard polling rates appear only in diagnostics.
+- **G915 TKL.** Choose a color, then enable **Use a different color for the logo** to set the logo independently. Turn that option off to use the key color for both zones. The color controls show your preference. This keyboard does not report its current RGB colors.
+- **My presets.** Save the current colors and brightness to one of three slots. Applying a slot turns on lighting and keeps the idle timer and battery settings. Use the menu bar to change brightness, turn lighting off, apply a preset or reapply the last saved settings. The menu appears after you save lighting on a compatible keyboard.
+- **Quick actions.** In the binding editor, choose **Rebind** and select a lighting preset or **Reapply saved lighting**. A preset number refers to that slot on each connected supported keyboard. Save it before using the binding.
+- **Dim as the battery runs low.** This optional setting limits brightness to 25% below 20% charge and 12% below 10% charge. It never increases a lower setting. Charging removes the limit. The red low-battery warning temporarily replaces both colors.
 
 ## Useful starting points
 

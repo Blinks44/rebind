@@ -13,6 +13,7 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
     case runAppleShortcut
     case missionControl, applicationWindows, showDesktop, previousSpace, nextSpace
     case doNothing, pauseRebind, nextProfile, previousProfile
+    case lightingPreset1, lightingPreset2, lightingPreset3, restoreLighting
     case copy, paste, cut, undo, redo, selectAll, insertText
     case holdCommand, holdOption, holdControl, holdShift
     case nextTab, previousTab, newTab, reopenTab, zoomIn, zoomOut
@@ -57,6 +58,10 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
         case .control(.pause): self = .pauseRebind
         case .control(.nextProfile): self = .nextProfile
         case .control(.previousProfile): self = .previousProfile
+        case .control(.lightingPreset1): self = .lightingPreset1
+        case .control(.lightingPreset2): self = .lightingPreset2
+        case .control(.lightingPreset3): self = .lightingPreset3
+        case .control(.restoreLighting): self = .restoreLighting
         case .shortcut(let shortcut):
             self = Self.allCases.first { $0.fixedShortcut == shortcut } ?? .keyboardShortcut
         case .media(.fastForward): self = .fastForward
@@ -141,6 +146,10 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
         case .pauseRebind: .pause
         case .nextProfile: .nextProfile
         case .previousProfile: .previousProfile
+        case .lightingPreset1: .lightingPreset1
+        case .lightingPreset2: .lightingPreset2
+        case .lightingPreset3: .lightingPreset3
+        case .restoreLighting: .restoreLighting
         default: nil
         }
     }
