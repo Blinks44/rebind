@@ -1,4 +1,5 @@
 import CoreFoundation
+import CoreGraphics
 import Foundation
 import Synchronization
 
@@ -55,6 +56,11 @@ nonisolated final class EngineMailbox: Sendable {
         var recorded: RecordedInput?
         var matcher = InputMatcher()
         var pending: [RebindAction] = []
+        var radial: RadialSession?
+        var menuChoice: ActionDispatch?
+        // Invalidate a dequeued menu or sequence before the worker starts it.
+        var planID: UInt64 = 0
+        var sequence: SequenceRun?
         var held: [HeldOutput] = []
         var keyRepeat = KeyRepeatTiming()
         var wheel: WheelAdjustment?
@@ -77,6 +83,8 @@ nonisolated final class EngineMailbox: Sendable {
         var emergencyPause = false
         /// Profile steps requested by rules, applied by the UI model: +1 next, -1 previous.
         var profileStep = 0
+        // Only the latest requested lighting state needs to reach the hardware.
+        var lightingSlot: Int?
         var retryID: UInt64 = 0
         var diagnostics = InputDiagnostics()
         var profileID = RuleProfile.defaultID
@@ -123,6 +131,10 @@ nonisolated final class EngineMailbox: Sendable {
 
         /// Invalidates dispatched and waiting work. Presses already swallowed keep their release.
         mutating func cancelQueuedWork() {
+            radial = nil
+            menuChoice = nil
+            sequence = nil
+            lightingSlot = nil
             actionRevision &+= 1
             smoothScrollingRevision &+= 1
             pending.removeAll(keepingCapacity: true)
@@ -253,8 +265,15 @@ nonisolated final class EngineMailbox: Sendable {
         func nextWorkDeadline(at now: UInt64) -> UInt64? {
             if held.contains(where: \.released) { return now }
             guard canDispatch else { return nil }
-            if (!pending.isEmpty || trackpadDispatch != nil) && workspaceRequest == nil { return now }
             var deadline: UInt64?
+            if workspaceRequest == nil {
+                if menuChoice != nil { return now }
+                if let sequence, pending.isEmpty, trackpadDispatch == nil {
+                    if sequence.inFlight == nil { deadline = sequence.deadline }
+                } else if !pending.isEmpty || trackpadDispatch != nil {
+                    return now
+                }
+            }
             for output in held {
                 guard let pressedAt = output.pressedAt else { return now }
                 // A modifier is down once; only keys and step actions repeat.
@@ -267,6 +286,8 @@ nonisolated final class EngineMailbox: Sendable {
 
         func dispatchIsCurrent(_ dispatch: ActionDispatch) -> Bool {
             actionRevision == dispatch.revision && canDispatch
+                && (dispatch.planID == nil || dispatch.planID == planID)
+                && (!dispatch.isStep || sequence?.inFlight == dispatch.id)
                 && audioCapabilities.supports(dispatch.action)
                 && (dispatch.trackpadTarget.map {
                     $0.pid == foregroundPID && $0.inputActivity == ($0.isMagicMouse ? magicMouseActivity : inputActivity)
@@ -286,6 +307,9 @@ nonisolated final class EngineMailbox: Sendable {
             pending.removeAll(keepingCapacity: true)
             cancelHeldOutputs()
             trackpadDispatch = nil
+            radial = nil
+            menuChoice = nil
+            sequence = nil
             matcher.resetAfterCaptureLoss()
             magicMouseNative = MagicMouseNativeFilter()
             diagnostics.stop(clear: true)
@@ -385,7 +409,16 @@ nonisolated final class EngineMailbox: Sendable {
             let wasMatching = state.isMatching
             let previous = state.foregroundBundleID
             state.foregroundBundleID = bundleIdentifier
-            if previous != bundleIdentifier { state.smoothScrollingRevision &+= 1 }
+            if previous != bundleIdentifier {
+                state.radial = nil
+                state.planID &+= 1
+                state.menuChoice = nil
+                state.pending.removeAll { $0.isPlan }
+                if state.trackpadDispatch?.action.isPlan == true { state.trackpadDispatch = nil }
+                // Only a claimed launch may carry its sequence into another app.
+                if !state.isLaunchingSequenceTarget(bundleIdentifier) { state.sequence = nil }
+                state.smoothScrollingRevision &+= 1
+            }
             // Only apps with rules of their own change the rule set; other switches keep it.
             let rules = state.applicationRules
             let rulesChanged =
@@ -393,7 +426,9 @@ nonisolated final class EngineMailbox: Sendable {
                 && [previous, bundleIdentifier].contains { $0.map { rules[$0] != nil } ?? false }
             if rulesChanged { state.selectRules() }
             guard state.isMatching != wasMatching || rulesChanged else { return }
+            let launching = state.canDispatch ? state.sequence : nil
             state.cancelQueuedWork()
+            state.sequence = launching
         }
         signalWork()
         wakeTap()
@@ -431,7 +466,7 @@ nonisolated final class EngineMailbox: Sendable {
         }
     }
 
-    func nextAction() -> ActionDispatch? {
+    func nextAction(at now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> ActionDispatch? {
         state.withLock {
             // An unclaimed stale request can be discarded immediately. A native
             // request already accepted must finish before another action starts.
@@ -441,15 +476,25 @@ nonisolated final class EngineMailbox: Sendable {
                 $0.workspaceRequest = nil
             }
             guard $0.canDispatch, $0.workspaceRequest == nil else { return nil }
-            if let dispatch = $0.trackpadDispatch {
+            if let choice = $0.menuChoice {
+                $0.menuChoice = nil
+                if $0.dispatchIsCurrent(choice) { return choice }
+            }
+            if $0.sequence != nil {
+                if $0.pending.isEmpty && $0.trackpadDispatch == nil { return $0.nextStep(at: now) }
+                $0.sequence = nil
+            }
+            if var dispatch = $0.trackpadDispatch {
                 $0.trackpadDispatch = nil
+                if dispatch.action.isPlan { dispatch.planID = $0.planID }
                 if $0.dispatchIsCurrent(dispatch) { return dispatch }
             }
             guard !$0.pending.isEmpty else { return nil }
             let action = $0.pending.removeFirst()
             return ActionDispatch(
                 action: action, revision: $0.actionRevision,
-                deviceID: $0.audioCapabilities.deviceID(for: action))
+                deviceID: $0.audioCapabilities.deviceID(for: action),
+                planID: action.isPlan ? $0.planID : nil)
         }
     }
 
@@ -563,10 +608,15 @@ nonisolated final class EngineMailbox: Sendable {
         }
     }
 
-    func finishWorkspace(_ request: WorkspaceRequest, failed: Bool) {
+    func finishWorkspace(_ request: WorkspaceRequest, failed: Bool, completed: Bool = true) {
         state.withLock {
             guard $0.workspaceRequest?.dispatch.id == request.dispatch.id else { return }
-            if failed && $0.dispatchIsCurrent(request.dispatch) { $0.actionFailed = request.dispatch.action }
+            // The target may have its own rules, advancing the ordinary dispatch revision.
+            let current =
+                $0.dispatchIsCurrent(request.dispatch)
+                || ($0.canDispatch && $0.isLaunchingSequenceTarget($0.foregroundBundleID))
+            $0.finishStep(request.dispatch, success: completed && !failed && current, now: DispatchTime.now().uptimeNanoseconds)
+            if failed && current { $0.actionFailed = request.dispatch.action }
             $0.workspaceRequest = nil
             $0.workspaceClaimed = false
         }
@@ -576,6 +626,7 @@ nonisolated final class EngineMailbox: Sendable {
     func actionFailed(_ dispatch: ActionDispatch) {
         state.withLock {
             guard $0.actionRevision == dispatch.revision else { return }
+            $0.finishStep(dispatch, success: false, now: 0)
             $0.actionFailed = dispatch.action
             switch dispatch.action {
             case .shortcut, .desktop:
@@ -596,6 +647,8 @@ nonisolated final class EngineMailbox: Sendable {
                 $0.pause()
             case .nextProfile: $0.profileStep += 1
             case .previousProfile: $0.profileStep -= 1
+            case .lightingPreset1, .lightingPreset2, .lightingPreset3, .restoreLighting:
+                $0.lightingSlot = action.lightingSlot
             }
         }
         signalWork()
@@ -669,7 +722,7 @@ nonisolated final class EngineMailbox: Sendable {
         let now = DispatchTime.now().uptimeNanoseconds
         let event = InputEvent(
             trigger: .mouseButton(button), modifiers: modifiers, phase: down ? .down : .up,
-            timestamp: now, receivedAt: now)
+            timestamp: now, receivedAt: now, location: CGEvent(source: nil)?.location)
         _ = handle(event, secureInput: secureInput)
     }
 
@@ -795,6 +848,9 @@ nonisolated final class EngineMailbox: Sendable {
             $0.magicMouseActivity &+= 1
             $0.trackpadDispatch = nil
             $0.matcher.cancelHold()
+            if $0.radial == nil { $0.planID &+= 1 }
+            $0.sequence = nil
+            $0.pending.removeAll { $0.isPlan }
             $0.diagnostics.append(
                 kind: .unsupportedScroll, phase: .scroll, modifiers: modifiers,
                 outcome: .passedThrough, at: now)
@@ -806,12 +862,33 @@ nonisolated final class EngineMailbox: Sendable {
             state.resetCapture(status: secureInput ? .secureInput : .paused)
             return false
         }
+        if (event.phase == .down && !event.isRepeat) || event.phase == .scroll {
+            if state.radial == nil { state.planID &+= 1 }
+            let count = state.pending.count
+            if count > 0 { state.pending.removeAll { $0.isPlan } }
+            if state.radial != nil || state.sequence != nil || state.pending.count != count {
+                if event.phase == .down && state.handleMenuInput(event) { return true }
+                state.sequence = nil
+            }
+        }
+        if event.phase == .drag, state.radial?.button == event.trigger, let point = event.location {
+            state.radial?.drag = point
+        }
+        if event.phase == .up, state.radial?.button == event.trigger {
+            state.radial?.drag = nil
+            let release = state.radial?.keyboard == true ? nil : event.location
+            state.radial?.release = release
+            state.radial?.button = nil
+        }
         // Evaluate once: a disabled pre-pass would cancel a temporal sequence.
         // Ownership/emergency bypass still work during pause, editing or recording.
         let decision = state.matcher.handle(
             event, rules: state.recording == nil ? state.rules : [:],
             enabled: state.matchesRules, canDispatch: state.hasQueueSpace)
         if decision.emergencyPause {
+            state.radial = nil
+            state.menuChoice = nil
+            state.sequence = nil
             state.actionRevision &+= 1
             state.pause()
             state.recording = nil
@@ -823,7 +900,9 @@ nonisolated final class EngineMailbox: Sendable {
         }
         if event.phase == .up { state.releaseHeldOutput(for: event.trigger) }
         if let action = decision.action {
-            if decision.holdsOutput, state.held.count < State.maximumHeldOutputs {
+            if case .radial(let menu) = action, case .mouseButton = event.trigger, event.phase == .down {
+                state.openMenu(menu, button: event.trigger, origin: event.location)
+            } else if decision.holdsOutput, state.held.count < State.maximumHeldOutputs {
                 state.held.append(HeldOutput(trigger: event.trigger, action: action))
             } else if !action.requiresHeldOutput {
                 state.pending.append(action)

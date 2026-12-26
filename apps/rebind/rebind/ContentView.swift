@@ -101,7 +101,7 @@ struct ContentView: View {
             openRequestedDestination()
             setupPresentation.beginIfNeeded(needsSetup: model.needsFirstRunSetup)
         }
-        .onChange(of: model.requestedDestination) { openRequestedDestination() }
+        .onChange(of: model.destinationRequestRevision) { openRequestedDestination() }
         .onChange(of: model.permissions.allowsRemapping) { wasAllowed, isAllowed in
             // Recover once while idle. Active editors and later revocations keep the inline notice.
             setupPresentation.permissionsChanged(

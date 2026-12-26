@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated struct Configuration: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 53
+    static let currentSchemaVersion = 55
     static let maximumProfiles = 20
     static let maximumExcludedApplications = 50
     var schemaVersion: Int
@@ -98,7 +98,7 @@ nonisolated struct Configuration: Codable, Equatable, Sendable {
                 // without movement); hold and double press on that button stay ambiguous.
                 guard
                     !effective.contains(where: {
-                        !$0.trigger.holdsButton && ($0.activation != .press || $0.holdsOutput)
+                        !$0.trigger.holdsButton && ($0.activation != .press || $0.holdsOutput || $0.action.isRadial)
                             && gestures.contains($0.matchKey.pressSource)
                     })
                 else {
@@ -115,7 +115,8 @@ nonisolated struct Configuration: Codable, Equatable, Sendable {
             try validate()
             return self
         }
-        guard schemaVersion >= 48 || keyboardLighting.allSatisfy({ $0.idleTimeout == nil && $0.devicePowerPolicy == nil }),
+        guard schemaVersion >= 54 || keyboardLighting.allSatisfy({ $0.logoColor == nil && $0.presets == nil && $0.dimsOnBattery == nil }),
+            schemaVersion >= 48 || keyboardLighting.allSatisfy({ $0.idleTimeout == nil && $0.devicePowerPolicy == nil }),
             schemaVersion >= 47 || keyboardLighting.allSatisfy({ KeyboardLightingSettings.brightnessValues.contains($0.brightness) }),
             schemaVersion >= 46 || keyboardLighting.isEmpty,
             schemaVersion >= 41 || deviceNames.isEmpty,
@@ -332,6 +333,7 @@ nonisolated extension Binding {
         var version = 1
         func introduced(in schema: Int, _ applies: Bool) { if applies { version = max(version, schema) } }
 
+        introduced(in: 55, name != nil || group != nil)
         introduced(in: 2, trigger.isScroll)
         introduced(in: 3, activation != .press)
         introduced(in: 4, activation == .hold)
@@ -384,7 +386,9 @@ nonisolated extension Binding {
         case .sleepSystem: introduced(in: 18, true)
         case .lockScreen: introduced(in: 19, true)
         case .windowCycle: introduced(in: 20, true)
-        case .doNothing, .control, .text, .modifier: introduced(in: 34, true)
+        case .control(let action): introduced(in: action.lightingSlot == nil ? 34 : 54, true)
+        case .radial, .sequence: introduced(in: 55, true)
+        case .doNothing, .text, .modifier: introduced(in: 34, true)
         }
         return version
     }

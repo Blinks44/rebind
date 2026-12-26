@@ -22,6 +22,7 @@ public struct RGBEffects: HIDPPFeature {
         public let staticEffect: UInt8
         public let breathingEffect: UInt8?
         public let disabledEffect: UInt8?
+        public internal(set) var location: UInt16 = 0
     }
 
     public struct Control: Equatable, Sendable {
@@ -83,7 +84,8 @@ public struct RGBEffects: HIDPPFeature {
                 if id == 0 { disabled = effect }
             }
             guard let fixed else { return nil }
-            zones.append(Zone(index: index, staticEffect: fixed, breathingEffect: breathing, disabledEffect: disabled))
+            zones.append(Zone(index: index, staticEffect: fixed, breathingEffect: breathing, disabledEffect: disabled,
+                              location: UInt16(bytes[2]) << 8 | UInt16(bytes[3])))
         }
         return zones
     }

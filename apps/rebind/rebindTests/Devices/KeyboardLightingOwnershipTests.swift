@@ -14,6 +14,7 @@ private final class LightingKeyboard: HIDPPDeviceIO {
     var rejectsWake = false
     var brightnessInfo: [UInt8] = [0, 100, 5, 3, 0, 0, 0]
     var illumination = true
+    var locations: [UInt8] = [1, 1]
     var supportsDisabled = false
     var supportsPowerModes = true
     var rejectsPolicyRead = false
@@ -43,7 +44,7 @@ private final class LightingKeyboard: HIDPPDeviceIO {
             if b[4] == 255 {
                 payload = [255, 0, 2, 0, 0, 0, 0, 0]
             } else if b[5] == 255 {
-                payload = [b[4], 0, 0, 1, supportsDisabled ? 2 : 1, 0, 0, 0]
+                payload = [b[4], 0, 0, locations[Int(b[4])], supportsDisabled ? 2 : 1, 0, 0, 0]
             } else {
                 payload = [b[4], b[5], 0, supportsDisabled && b[5] == 1 ? 0 : 1, 0, 0, 0, 0]
             }
@@ -85,6 +86,37 @@ private final class LightingKeyboard: HIDPPDeviceIO {
 }
 
 struct KeyboardLightingOwnershipTests {
+    @Test(arguments: [[UInt8(2), 1], [1, 2]])
+    func colorsFollowLocationsAndChargingRestoresThePreset(locations: [UInt8]) throws {
+        let io = LightingKeyboard()
+        io.locations = locations
+        let feature = try lighting(io, ownership: KeyboardLightingOwnership())
+        #expect(feature.read()?.supportsLogoColor == true)
+        let settings = KeyboardLightingSettings(
+            deviceKey: "test", brightness: 100, color: 0x112233,
+            logoColor: 0x445566, dimsOnBattery: true, lowBattery: .red)
+        #expect(feature.apply(settings, percentage: 9, charging: false, canWrite: { true }))
+        #expect(io.brightness == 12)
+        #expect(feature.apply(settings, percentage: 9, charging: true, background: true, canWrite: { true }))
+        #expect(io.brightness == 100)
+        let effects = io.writes.filter { $0[2] == 10 && $0[3] >> 4 == 1 }
+        #expect(effects.count == 4)
+        for write in effects.prefix(2) { #expect(Array(write[6...8]) == [255, 0, 0]) }
+        for write in effects.suffix(2) {
+            let expected: [UInt8] = locations[Int(write[4])] == 2 ? [0x44, 0x55, 0x66] : [0x11, 0x22, 0x33]
+            #expect(Array(write[6...8]) == expected)
+        }
+    }
+
+    @Test func ambiguousZoneLocationsNeverAcceptSeparateColors() throws {
+        let io = LightingKeyboard()
+        let feature = try lighting(io, ownership: KeyboardLightingOwnership())
+        #expect(feature.read()?.supportsLogoColor == false)
+        let settings = KeyboardLightingSettings(deviceKey: "test", color: 1, logoColor: 2)
+        #expect(!feature.apply(settings, percentage: 100, charging: false, canWrite: { true }))
+        #expect(io.writes.isEmpty)
+    }
+
     @Test func idleTimeoutUsesNativeTimerAndDeviceDefaultRestoresCapturedPolicy() throws {
         let io = LightingKeyboard()
         let ownership = KeyboardLightingOwnership()
@@ -131,6 +163,30 @@ struct KeyboardLightingOwnershipTests {
         #expect(feature.handleActivity(.active, canWrite: { true }))
         #expect(feature.apply(settings, percentage: 80, charging: false, background: true, canWrite: { true }))
         #expect(io.writes.count == restored)
+    }
+
+    @Test(arguments: [8, 80]) func wakeWithoutBatterySampleRestoresLastConfirmedOutputOnce(_ level: Int) throws {
+        let io = LightingKeyboard()
+        io.locations = [1, 2]
+        let feature = try lighting(io, ownership: KeyboardLightingOwnership())
+        let policy = try #require(feature.read()?.powerPolicy)
+        let settings = KeyboardLightingSettings(
+            deviceKey: "keyboard", color: 0xFFFFFF, logoColor: 0x0000FF,
+            dimsOnBattery: true, lowBattery: .red, idleTimeout: 60, devicePowerPolicy: policy)
+        #expect(feature.apply(settings, percentage: level, charging: false, canWrite: { true }))
+        let original = io.writes.filter { $0[2] == 10 && $0[3] >> 4 == 1 }.map { Array($0[4...8]) }
+        #expect(original.count == 2)
+        #expect(feature.handleActivity(.idle, canWrite: { true }))
+        io.flags = 0
+        #expect(feature.handleActivity(.active, canWrite: { true }))
+        let before = io.writes.count
+        #expect(feature.apply(settings, percentage: nil, charging: false, background: true, canWrite: { true }))
+        let restored = io.writes.dropFirst(before).filter { $0[2] == 10 && $0[3] >> 4 == 1 }.map { Array($0[4...8]) }
+        #expect(restored == original)
+        #expect(io.brightness == (level == 8 ? 12 : 50))
+        let count = io.writes.count
+        #expect(feature.apply(settings, percentage: nil, charging: false, background: true, canWrite: { true }))
+        #expect(io.writes.count == count)
     }
 
     @Test func nativeIdleEventsExplicitlySwitchPowerAndWakeWithoutChangingBrightness() throws {

@@ -14,7 +14,7 @@ Review the intended source changes and commit them before making a public tag. A
 
 In Xcode, choose the **rebind** app target → **General** → **Identity**. Set **Version** to the intended release version and keep Debug/Release build values consistent. Read the current candidate from [STATE](STATE.md) and the Xcode project. Do not change the bundle identifier or signing identity.
 
-Current release is **1.4.3 (61)**; after required checks, agents run `apps/rebind/scripts/release.sh` for every completed app change set and report the verified DMG path for manual installation. Packaging does not install or publish. Agents must increment Build for every new app change set before final verification/handoff under AGENTS; rebuilds of the same changes do not increment it again. For later candidates, increment Build again and use the resulting filename below. Use a stable release tag matching the marketing version: **v1.4.3**. Sparkle compares the **build number** (`CFBundleVersion`): every published update needs a build larger than all earlier published builds, and a user-visible release also gets a new marketing version (for example 1.4.4) and tag. Builds before 9 have only the old manual checker and must be replaced by hand once. Drafts and prereleases are ignored by the app and the website.
+For 1.5.0 (72), the stable tag is **v1.5.0**. Run `apps/rebind/scripts/release.sh` after the required checks for each completed app change. Increase the build for each new change set as described in AGENTS. Packaging does not install or publish. Sparkle compares the **build number** (`CFBundleVersion`): every published update needs a build larger than all earlier published builds, and a user-visible release also gets a new marketing version (for example 1.5.1) and tag. Builds before 9 have only the old manual checker and must be replaced by hand once. Drafts and prereleases are ignored by the app and the website.
 
 For an identified permission-preservation check, use two distinct builds with the same certificate, bundle identifier and Applications location, incrementing the build number. Confirm rules/profiles and actual Accessibility access survive. The self-signed build 1/2 → shared Apple Development build 3 change is a signer transition and may require a fresh grant; it does not test same-signer updates. Use two subsequent Apple Development builds to verify permission preservation.
 
@@ -43,19 +43,19 @@ With the [GitHub CLI](https://cli.github.com) (`brew install gh`, then `gh auth 
 
 ```sh
 # After merging the reviewed source, verify HEAD matches the release commit.
-git tag -a v1.4.3 -m "Rebind 1.4.3"
-git push origin v1.4.3
-gh release create v1.4.3 --draft --verify-tag --title "Rebind 1.4.3" \
-  --notes-file docs/releases/1.4.3.md \
+git tag -a v1.5.0 -m "Rebind 1.5.0"
+git push origin v1.5.0
+gh release create v1.5.0 --draft --verify-tag --title "Rebind 1.5.0" \
+  --notes-file docs/releases/1.5.0.md \
   apps/rebind/build/release/Rebind.dmg \
   apps/rebind/build/release/SHA256SUMS.txt \
   apps/rebind/build/release/appcast.xml
-gh release view v1.4.3 --web
+gh release view v1.5.0 --web
 ```
 
-After reviewing the draft, publish it as the latest stable release with `gh release edit v1.4.3 --draft=false --latest`, then confirm that `curl -fsSL https://github.com/Blinks44/rebind/releases/latest/download/appcast.xml` returns the new build. The web route below is equivalent.
+After reviewing the draft, publish it as the latest stable release with `gh release edit v1.5.0 --draft=false --latest`, then confirm that `curl -fsSL https://github.com/Blinks44/rebind/releases/latest/download/appcast.xml` returns the new build. The web route below is equivalent.
 
-On [Blinks44/rebind Releases](https://github.com/Blinks44/rebind/releases), choose **Draft a new release**. Select the matching tag at the reviewed, pushed source commit. Use title **Rebind 1.4.3** and adapt [the prepared notes](releases/1.4.3.md), including the actual tested platforms and limitations. Attach the DMG, `SHA256SUMS.txt` and `appcast.xml` as release assets, then **Save draft**. The app reads `releases/latest/download/appcast.xml`, so every stable release must carry its own appcast; its download URL already points at `releases/download/v<version>/<dmg>`, so keep the tag and DMG filename unchanged. GitHub’s automatic source-code archives do not replace the DMG.
+On [Blinks44/rebind Releases](https://github.com/Blinks44/rebind/releases), choose **Draft a new release**. Select the matching tag at the reviewed, pushed source commit. Use title **Rebind 1.5.0** and adapt [the prepared notes](releases/1.5.0.md), including the actual tested platforms and limitations. Attach the DMG, `SHA256SUMS.txt` and `appcast.xml` as release assets, then **Save draft**. The app reads `releases/latest/download/appcast.xml`, so every stable release must carry its own appcast; its download URL already points at `releases/download/v<version>/<dmg>`, so keep the tag and DMG filename unchanged. GitHub’s automatic source-code archives do not replace the DMG.
 
 Review version, target commit, filenames and checksums before publishing. For a stable release, leave **This is a pre-release** off and set it as the latest release. Publish only after the candidate gates are resolved or accurately limited. If immutable releases are enabled, attach every asset while still a draft. See [GitHub’s release instructions](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).
 

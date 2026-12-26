@@ -5,6 +5,7 @@ import Synchronization
 nonisolated struct KeyboardLightingState: Equatable, Sendable {
     var brightness: Int
     var supportsBlinking: Bool
+    var supportsLogoColor = false
     var isExperimental = false
     var brightnessValues = KeyboardLightingSettings.brightnessValues
     var supportsPower = true
@@ -152,7 +153,12 @@ nonisolated final class KeyboardLighting {
     private let zones: [RGBEffects.Zone]
     private let ownership: KeyboardLightingOwnership
     private let slot: UInt8
+    private var supportsLogoColor: Bool {
+        !isExperimental && zones.map(\.location).sorted() == [1, 2]
+    }
+
     private var lastOutput: KeyboardLightingSettings.Output?
+    private var needsColorRestore = false
     private var managesIdlePower = false
     private var isIdleOff = false
     var usesIdleNotifications: Bool { managesIdlePower }
@@ -208,7 +214,8 @@ nonisolated final class KeyboardLighting {
         }
         return KeyboardLightingState(
             brightness: value,
-            supportsBlinking: zones.allSatisfy { $0.breathingEffect != nil }, isExperimental: isExperimental,
+            supportsBlinking: zones.allSatisfy { $0.breathingEffect != nil }, supportsLogoColor: supportsLogoColor,
+            isExperimental: isExperimental,
             brightnessValues: brightness == nil
                 ? []
                 : (rawBrightnessValues.isEmpty
@@ -224,16 +231,22 @@ nonisolated final class KeyboardLighting {
         _ settings: KeyboardLightingSettings, percentage: Int?, charging: Bool,
         background: Bool = false, deferIdleNotifications: Bool = false, canWrite: () -> Bool
     ) -> Bool {
-        guard settings.isValid, canWrite() else { return false }
+        guard settings.isValid, (settings.logoColor == nil && settings.dimsOnBattery != true) || supportsLogoColor, canWrite() else {
+            return false
+        }
         if !isExperimental, !KeyboardLightingSettings.brightnessValues.contains(settings.brightness) { return false }
         let supportsBlinking = zones.allSatisfy { $0.breathingEffect != nil }
         guard settings.lowBattery != .blinkingRed || supportsBlinking else { return false }
-        let output = settings.output(percentage: percentage, charging: charging, supportsBlinking: supportsBlinking)
+        var output = settings.output(percentage: percentage, charging: charging, supportsBlinking: supportsBlinking)
         // Battery refresh never wakes dimmed/off lighting. A connection/wake reprobe applies the pending preference.
         if background {
             if isIdleOff { return true }
-            if percentage == nil, !charging, settings.lowBattery != .keepColor { return true }
-            guard output != lastOutput else { return true }
+            if percentage == nil, !charging, settings.lowBattery != .keepColor || settings.dimsOnBattery == true {
+                // A missing sample must neither clear a battery warning nor prevent a wake restore.
+                guard needsColorRestore, let lastOutput else { return true }
+                output = lastOutput
+            }
+            guard needsColorRestore || output != lastOutput else { return true }
             guard rgb.powerMode() == 1 else { return true }
         }
         let previousBrightness = brightness?.brightness()
@@ -262,10 +275,12 @@ nonisolated final class KeyboardLighting {
                 guard canWrite(), rgb.disable(zone) else { return false }
             }
         } else if output.brightness > 0 {
-            if let color = output.color {
+            if output.color != nil {
                 guard ownership.claim(rgb, slot: slot, canWrite: canWrite) else { return false }
                 for zone in zones {
-                    guard canWrite(), rgb.setColor(color, in: zone, breathing: output.breathing) else { return false }
+                    guard let color = output.color(forLocation: zone.location), canWrite(),
+                        rgb.setColor(color, in: zone, breathing: output.breathing)
+                    else { return false }
                 }
             } else {
                 guard ownership.release(slot: slot, colorOnly: true, canWrite: canWrite) else { return false }
@@ -309,6 +324,7 @@ nonisolated final class KeyboardLighting {
             isIdleOff = false
         }
         lastOutput = output
+        needsColorRestore = false
         completed = true
         return true
     }
@@ -337,7 +353,7 @@ nonisolated final class KeyboardLighting {
             return false
         }
         // Firmware can drop software effects while powered down. Restore both zones once on wake.
-        if active, lastOutput?.color != nil { lastOutput = nil }
+        if active, lastOutput?.color != nil { needsColorRestore = true }
         isIdleOff = !active
         return true
     }

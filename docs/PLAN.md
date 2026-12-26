@@ -1,6 +1,6 @@
 # Rebind: roadmap
 
-Updated 2026-12-25. [STATE](STATE.md) indexes current work; [SPEC](SPEC.md) owns behavior and [CAPABILITIES](CAPABILITIES.md) owns evidence. Builds and general confirmations do not establish every hardware/platform case.
+Updated 2026-12-26. [STATE](STATE.md) indexes current work; [SPEC](SPEC.md) owns behavior and [CAPABILITIES](CAPABILITIES.md) owns evidence. Builds and general confirmations do not establish every hardware/platform case.
 
 ## Current release scope
 
@@ -12,12 +12,16 @@ Outside current scope: Caps Lock, Fn/Globe and left/right modifier distinction; 
 
 ## Next
 
+The tester confirmed sector highlighting and keyboard lighting through idle and wake. Finish [1.5 release checks](tasks/REL-150.md) for cancellation, foreground transitions, accessibility and upgrades from 1.4.3 and the build 66 checkpoint.
+
+Finish installed checks for [1.5.0 Logitech controls, lighting and quick actions](tasks/LOGI-001.md). The user moved per-app scrolling, new gestures and broader device support to later work. Verify MX thumb-wheel reporting over supported transports before adding independent per-app directions or wheel diversion.
+
 The [device recovery follow-up](tasks/DEVICE-001.md) checks connected G915 behavior and extends experimental support to compatible HID++ 0x8071 keyboards/mice. Build 30 corrects build-28 visible idle-off by explicitly driving power from native idle/activity events. Automatic off and key-press wake are tester-confirmed; finish reconnect/power-cycle/G HUB acceptance; Never remains withheld. Broader brands need a suitable backend; the [reuse audit](research/rgb-lighting.md) records current candidates and limits.
 
 1. **Finish accessibility review:** [FIX-002](tasks/FIX-002-window-action-compatibility.md) window actions in Finder/Chrome/ChatGPT and the build-10 first run are user-confirmed. FIX-001’s wheel/window/card regressions are tester-accepted and closed. Preserve accepted keyboard/sleep/pause/permission-loss and update behavior; VoiceOver and accessibility preferences remain separately qualified. Both bounded regressions are done; do not reopen them from stale build-7/8 handoffs. The installed build-11 accessibility/copy pass is preserved in the release queue; detailed unreported controls/preferences remain qualified.
 2. **Preserve update acceptance:** user confirms the update works and configuration/access remain usable; exact installed hash/build is unspecified. Keep the same Apple Development identity for further testing; no Developer ID migration is planned now. Another-Mac/current-signature installation remains unverified.
 3. **Resolve support claims:** test macOS 15 (VM for UI/actions, a real Mac for touch input, [PLAT-001](tasks/PLAT-001-macos-15-support.md)) and macOS 26 on an available Mac; keep Intel unverified unless actually tested. Retain task-specific hardware/safety limits and report real-grant normal-profile CPU/latency only when measured. The old isolated paused/no-grant CPU result (~1.5%) is not active-rule performance.
-4. **Verify the published update:** test Sparkle from 1.4.2 (59) to 1.4.3 (61) with rules and Accessibility preserved; 1.2.0 → 1.3.0 passed on 2026-10-29. The website download URL always serves the latest release. Use [RELEASING](RELEASING.md) for future publication; no release or deployment is automatic.
+4. **Verify the published update:** test Sparkle from 1.4.3 (61) to 1.5.0 (72) with rules and Accessibility preserved; 1.2.0 → 1.3.0 passed on 2026-10-29. The website download URL always serves the latest release. Use [RELEASING](RELEASING.md) for future publication; no release or deployment is automatic.
 
 ## Released follow-ups with open checks
 

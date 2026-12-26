@@ -1,4 +1,6 @@
 nonisolated enum RebindAction: Codable, Equatable, Sendable {
+    case radial(RadialMenu)
+    case sequence([ActionStep])
     case shortcut(KeyboardShortcut)
     case mouse(MouseAction)
     case media(MediaAction)
@@ -19,6 +21,18 @@ nonisolated enum RebindAction: Codable, Equatable, Sendable {
     case text(String)
     /// Acts as these modifier keys while the trigger is held.
     case modifier(ModifierSet)
+
+    var isPlan: Bool {
+        switch self {
+        case .radial, .sequence: true
+        default: false
+        }
+    }
+
+    var isRadial: Bool {
+        if case .radial = self { return true }
+        return false
+    }
 
     var shortcut: KeyboardShortcut? {
         if case .shortcut(let value) = self { return value }
@@ -44,6 +58,8 @@ nonisolated enum RebindAction: Codable, Equatable, Sendable {
 
     var isSupported: Bool {
         switch self {
+        case .radial(let menu): menu.isValid
+        case .sequence(let steps): (1...32).contains(steps.count) && steps.allSatisfy(\.isValid)
         case .shortcut(let value): value.isSupported
         case .mouse, .media, .system, .sleepSystem, .lockScreen, .window, .windowLayout, .windowCycle,
             .doNothing, .control:

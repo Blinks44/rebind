@@ -13,6 +13,8 @@ enum BindingList {
             || AppLocalization.string(detail(for: binding)).localizedStandardContains(query)
             || (binding.activation == .hold && String(binding.holdDurationMilliseconds).contains(query))
             || binding.action.label.localizedStandardContains(query)
+            || (binding.name?.localizedStandardContains(query) ?? false)
+            || (binding.group?.localizedStandardContains(query) ?? false)
             || (binding.note?.localizedStandardContains(query) ?? false)
             || (binding.application?.displayName.localizedStandardContains(query) ?? false)
     }

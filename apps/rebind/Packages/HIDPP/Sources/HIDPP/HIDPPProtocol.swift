@@ -27,8 +27,15 @@ public enum HIDPPFeatureID: UInt16, Sendable {
     case smartShift = 0x2110
     case smartShiftEnhanced = 0x2111
     case hiresWheel = 0x2121
+    case thumbWheel = 0x2150
     case adjustableDPI = 0x2201
+    case extendedAdjustableDPI = 0x2202
+    case fnInversion = 0x40A0
+    case fnInversionWithDefault = 0x40A2
+    case multiHostFnInversion = 0x40A3
     case brightnessControl = 0x8040
+    case reportRate = 0x8060
+    case extendedReportRate = 0x8061
     case rgbEffects = 0x8071
     case onboardProfiles = 0x8100
 

@@ -61,16 +61,15 @@ import XCTest
 
     private func verifyLayout(_ model: AppModel, fixture: Fixture) async throws {
         let sizes = [NSSize(width: 600, height: 480), NSSize(width: 648, height: 600), NSSize(width: 808, height: 640)]
+        let settings = SettingsView(model: model, selection: .constant(.general))
+        let controller = NSHostingController(rootView: settings.environment(\.locale, Locale.current).preferredColorScheme(.light))
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         for language in AppLanguage.allCases.map(\.rawValue) {
             for appearance in [ColorScheme.light, .dark] {
-                let controller = NSHostingController(
-                    rootView: SettingsView(model: model, selection: .constant(.general))
-                        .environment(\.locale, Locale(identifier: language))
-                        .preferredColorScheme(appearance))
-                let window = NSWindow(contentViewController: controller)
+                controller.rootView = settings.environment(\.locale, Locale(identifier: language)).preferredColorScheme(appearance)
                 window.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
-                window.isReleasedWhenClosed = false
-                defer { window.close() }
                 for size in sizes {
                     window.setContentSize(size)
                     controller.view.layoutSubtreeIfNeeded()

@@ -131,7 +131,7 @@ nonisolated final class ActionWorker {
         // After the checks above, so a key held when capture is lost is released at once.
         mailbox.deliverNextHeldKey(at: now, send: sendHeldKey)
         guard !secure, allowed else { return }
-        guard let dispatch = mailbox.nextAction() else { return }
+        guard let dispatch = mailbox.nextAction(at: now) else { return }
         // Recheck after dequeue: configuration/edit/pause/capture-loss changes
         // invalidate waiting work. A call already accepted here cannot be recalled.
         guard postingAllowed() else {
@@ -156,6 +156,16 @@ nonisolated final class ActionWorker {
         }
         let result: WindowActionResult
         switch dispatch.action {
+        case .radial(let menu):
+            mailbox.state.withLock { if $0.dispatchIsCurrent(dispatch) { $0.openMenu(menu) } }
+            return
+        case .sequence(let steps):
+            mailbox.state.withLock {
+                if $0.dispatchIsCurrent(dispatch), !steps.isEmpty {
+                    $0.sequence = SequenceRun(steps, at: now, app: $0.foregroundBundleID)
+                }
+            }
+            return
         case .shortcut(let shortcut):
             if let target = dispatch.trackpadTarget {
                 result = sendTrackpadShortcut(shortcut, target, canPerform)
@@ -227,6 +237,9 @@ nonisolated final class ActionWorker {
             // keeps servicing held releases while ordinary actions wait in order.
             mailbox.submitWorkspace(WorkspaceRequest(dispatch: dispatch, target: .appleShortcut(target)))
             return
+        }
+        if dispatch.isStep {
+            mailbox.state.withLock { $0.finishStep(dispatch, success: result == .performed, now: DispatchTime.now().uptimeNanoseconds) }
         }
         guard result == .unavailable else { return }
         mailbox.actionFailed(dispatch)

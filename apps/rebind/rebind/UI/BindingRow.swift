@@ -16,7 +16,8 @@ struct BindingRow: View {
         if !isAvailable { return AppLocalization.string(kind.unavailableMessage) }
         // A rule for one app names it first: that is where it works.
         let app = binding.application.map { AppLocalization.string(.bindingOnlyInApp($0.displayName)) + " · " } ?? ""
-        if let note = binding.note { return app + note }
+        let details = [binding.name == nil ? nil : binding.action.label, binding.group, binding.note].compactMap { $0 }
+        if !details.isEmpty { return app + details.joined(separator: " · ") }
         let category = AppLocalization.string(kind.category.title)
         if binding.holdsOutput { return app + category + " · " + AppLocalization.string(.holdOutputBadge) }
         guard binding.activation != .press else { return app + category }
@@ -32,7 +33,7 @@ struct BindingRow: View {
                 HStack(spacing: 12) {
                     ActionTile(symbol: kind.symbol)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(binding.action.label).font(Theme.headline).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        Text(binding.name ?? binding.action.label).font(Theme.headline).foregroundStyle(Theme.textPrimary).lineLimit(1)
                         Text(caption).font(Theme.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     }
                 }
@@ -53,6 +54,22 @@ struct BindingRow: View {
     }
 
     @ViewBuilder private var actions: some View {
+        Menu(.ruleExplain, systemImage: "info.circle") {
+            Text(verbatim: model.configuration.selectedProfile?.title ?? "")
+            Text(verbatim: input + " · " + AppLocalization.string(BindingList.detail(for: binding)))
+            if !binding.isEnabled { Text(.ruleOff) }
+            if !model.configuration.isEnabled { Text(.remappingPaused) }
+            if !isAvailable { Text(kind.unavailableMessage) }
+            if let app = binding.application {
+                Text(.bindingOnlyInApp(app.displayName))
+            } else {
+                Text(.ruleGlobal)
+                ForEach(model.configuration.bindings.filter { $0.isEnabled && $0.matchKey == binding.matchKey && $0.application != nil }) {
+                    other in
+                    Text(verbatim: (other.application?.displayName ?? "") + " → " + other.action.label)
+                }
+            }
+        }
         Button(.editBinding, systemImage: "pencil", action: edit)
         Button(.duplicateBinding, systemImage: "doc.on.doc", action: duplicate)
         let others = model.configuration.profiles.filter { $0.id != model.configuration.selectedProfileID }

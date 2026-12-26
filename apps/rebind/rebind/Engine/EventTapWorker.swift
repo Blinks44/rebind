@@ -250,7 +250,8 @@ nonisolated final class EventTapWorker {
             isRepeat: type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
             timestamp: event.timestamp, receivedAt: DispatchTime.now().uptimeNanoseconds,
             motion: phase == .drag ? PointerMotion.from(event) : nil,
-            isTouchClick: event.getIntegerValueField(.mouseEventSubtype) == Int64(NSEvent.EventSubtype.touch.rawValue))
+            isTouchClick: event.getIntegerValueField(.mouseEventSubtype) == Int64(NSEvent.EventSubtype.touch.rawValue),
+            location: trigger.scope == .allMice ? event.location : nil)
         let sender: UInt64?
         if case .mouseButton(let button) = trigger, button <= 1, mailbox.tracksMagicMouseSource {
             sender = AttachedHIDScroll.senderID(of: event)

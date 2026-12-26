@@ -213,19 +213,23 @@ struct HeldOutputTests {
         let proceed = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
         let phases = Mutex<[HeldKeyCommand.Phase]>([])
-        Thread {
+        let press = Thread {
             mailbox.deliverNextHeldKey(at: 0) { command in
                 entered.signal()
                 _ = proceed.wait(timeout: .now() + 2)
                 phases.withLock { $0.append(command.phase) }
             }
-        }.start()
+        }
+        press.qualityOfService = .userInitiated
+        press.start()
         #expect(entered.wait(timeout: .now() + 2) == .success)
         mailbox.stop()
-        Thread {
+        let release = Thread {
             while mailbox.deliverNextHeldKey(at: 1, send: { command in phases.withLock { $0.append(command.phase) } }) {}
             finished.signal()
-        }.start()
+        }
+        release.qualityOfService = .userInitiated
+        release.start()
         proceed.signal()
         #expect(finished.wait(timeout: .now() + 2) == .success)
         #expect(phases.withLock { $0 } == [.press, .release])

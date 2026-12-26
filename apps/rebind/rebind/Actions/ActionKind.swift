@@ -1,6 +1,7 @@
 import Foundation
 
 nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
+    case radialMenu, actionSequence
     case keyboardShortcut, navigateBack, navigateForward, volumeUp, volumeDown, toggleMute
     case playPause, nextTrack, previousTrack
     case leftClick, rightClick, middleClick, doubleLeftClick, backClick, forwardClick
@@ -13,6 +14,7 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
     case runAppleShortcut
     case missionControl, applicationWindows, showDesktop, previousSpace, nextSpace
     case doNothing, pauseRebind, nextProfile, previousProfile
+    case lightingPreset1, lightingPreset2, lightingPreset3, restoreLighting
     case copy, paste, cut, undo, redo, selectAll, insertText
     case holdCommand, holdOption, holdControl, holdShift
     case nextTab, previousTab, newTab, reopenTab, zoomIn, zoomOut
@@ -28,6 +30,7 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
     }
 
     var category: Category {
+        if self == .radialMenu || self == .actionSequence { return .automation }
         if self == .doNothing || controlAction != nil { return .rebind }
         if [.copy, .paste, .cut, .undo, .redo, .selectAll, .insertText].contains(self) || modifierAction != nil { return .keyboard }
         if [.screenshotScreen, .screenshotArea, .screenshotTools, .spotlight, .forceQuitWindow, .emojiSymbols, .toggleDock, .openApps]
@@ -51,12 +54,18 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
 
     init(action: RebindAction) {
         switch action {
+        case .radial: self = .radialMenu
+        case .sequence: self = .actionSequence
         case .lockScreen: self = .lockScreen
         case .sleepSystem: self = .sleepSystem
         case .doNothing: self = .doNothing
         case .control(.pause): self = .pauseRebind
         case .control(.nextProfile): self = .nextProfile
         case .control(.previousProfile): self = .previousProfile
+        case .control(.lightingPreset1): self = .lightingPreset1
+        case .control(.lightingPreset2): self = .lightingPreset2
+        case .control(.lightingPreset3): self = .lightingPreset3
+        case .control(.restoreLighting): self = .restoreLighting
         case .shortcut(let shortcut):
             self = Self.allCases.first { $0.fixedShortcut == shortcut } ?? .keyboardShortcut
         case .media(.fastForward): self = .fastForward
@@ -141,6 +150,10 @@ nonisolated enum ActionKind: String, CaseIterable, Identifiable, Sendable {
         case .pauseRebind: .pause
         case .nextProfile: .nextProfile
         case .previousProfile: .previousProfile
+        case .lightingPreset1: .lightingPreset1
+        case .lightingPreset2: .lightingPreset2
+        case .lightingPreset3: .lightingPreset3
+        case .restoreLighting: .restoreLighting
         default: nil
         }
     }

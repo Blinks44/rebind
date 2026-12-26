@@ -22,6 +22,10 @@ nonisolated struct LogitechDeviceState: Equatable, Sendable {
     /// A gaming mouse with onboard profiles, which G HUB manages while it runs.
     var hasOnboardProfiles = false
 
+    var dpiPresets: [Int] {
+        [400, 800, 1200, 1600, 2400, 3200].filter(supportedDPI.contains)
+    }
+
     var hasSettings: Bool { wheelMode != nil || dpi != nil || highResolutionWheel != nil || hasGestureButton }
 
     /// Preserves previously known settings for the same device when a transient read misses one or more features.
@@ -67,6 +71,34 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
     let controls: ReprogControls?
     private let onboardProfiles: OnboardProfiles?
     let lighting: KeyboardLighting?
+    let thumbWheel: ThumbWheel.State?
+    let reportRate: ReportRate.State?
+
+    func setReportInterval(_ milliseconds: Int, canWrite: @escaping () -> Bool) -> ReportRate.State? {
+        guard !isKeyboard, canWrite(), let name, let index = transport.featureIndex(for: .deviceName),
+            DeviceName(transport: transport, featureIndex: index).name() == name,
+            let rate = transport.featureIndex(for: .reportRate)
+        else { return nil }
+        return ReportRate(transport: transport, featureIndex: rate).set(milliseconds: milliseconds, canWrite: canWrite)
+    }
+
+    /// Last confirmed reads only. No I/O, device identifiers or button activity in a support report.
+    var capabilitySummary: String? {
+        var fields: [String] = []
+        if let thumbWheel {
+            fields.append(
+                "thumb wheel \(thumbWheel.mode) (native/diverted steps: \(thumbWheel.nativeStepsPerRevolution)/\(thumbWheel.divertedStepsPerRevolution), positive: \(thumbWheel.positiveDirection), inverted: \(thumbWheel.isInverted))"
+            )
+        }
+        if let reportRate {
+            fields.append(
+                "report interval \(reportRate.currentMilliseconds) ms (\(1000 / reportRate.currentMilliseconds) Hz, supported ms: \(reportRate.supportedMilliseconds))"
+            )
+        }
+        guard !fields.isEmpty else { return nil }
+        return "HID++ \(isKeyboard ? "keyboard" : "mouse") at discovery: " + fields.joined(separator: ", ")
+    }
+
     /// Asks the mouse about every control, one request each, so it waits until the stored
     /// pointer speed has been written. Timeouts stay uncached so a retry can discover the button.
     private var canDivertGestureButton: Bool {
@@ -153,6 +185,19 @@ nonisolated final class LogitechDevice: @unchecked Sendable {
         // a keyboard is listed for its battery or supported lighting.
         guard isKeyboard ? (battery != nil || lighting != nil) : (nameIndex != nil || smartShift != nil || adjustableDPI != nil) else {
             return nil
+        }
+        // A missing optional diagnostic must not trigger a retry of the user's settings.
+        // Share one deadline across all lookups and reads on this endpoint.
+        let diagnostic = HIDPPTransport(device: io, deviceIndex: slot, deadline: Date().addingTimeInterval(0.35))
+        if !isKeyboard, let diagnostic, let index = diagnostic.featureIndex(for: .thumbWheel) {
+            thumbWheel = ThumbWheel(transport: diagnostic, featureIndex: index).read()
+        } else {
+            thumbWheel = nil
+        }
+        if let diagnostic, let index = diagnostic.featureIndex(for: .reportRate) {
+            reportRate = ReportRate(transport: diagnostic, featureIndex: index).read()
+        } else {
+            reportRate = nil
         }
         self.hasIncompleteDiscovery = hadDiscoveryTimeout
         self.slot = slot

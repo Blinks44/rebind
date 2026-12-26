@@ -39,10 +39,16 @@ import CoreGraphics
         self.postingAllowed = postingAllowed
     }
 
+    private static func isFrontmost(_ target: ApplicationTarget) -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.isActive, !app.isTerminated else { return false }
+        return target.matchesRunningApplication(bundleIdentifier: app.bundleIdentifier, url: app.bundleURL)
+    }
+
     func service() async {
         guard let request = mailbox.claimWorkspace() else { return }
         var failed = false
-        defer { mailbox.finishWorkspace(request, failed: failed) }
+        var completed = false
+        defer { mailbox.finishWorkspace(request, failed: failed, completed: completed && !Task.isCancelled) }
         guard !Task.isCancelled, mailbox.dispatchIsCurrent(request.dispatch) else { return }
         guard !secureInput() else {
             mailbox.captureLost(status: .secureInput)
@@ -86,6 +92,20 @@ import CoreGraphics
                 failed = result == .unavailable
             case .document(let url): try await openDocument(url)
             }
+            if request.dispatch.isStep, !failed, case .application(let target, _) = request.target {
+                // Launch Services can return before the requested app takes focus.
+                let deadline = ContinuousClock.now + .seconds(2)
+                while !Self.isFrontmost(target) {
+                    guard mailbox.dispatchIsCurrent(request.dispatch) else { return }
+                    guard ContinuousClock.now < deadline else {
+                        failed = true
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(40))
+                }
+                mailbox.setForegroundApplication(target.bundleIdentifier)
+            }
+            completed = true
         } catch is CancellationError {
             // A cancelled waiter does not imply Launch Services recalled an
             // accepted request. Never retry or report a stale failure.

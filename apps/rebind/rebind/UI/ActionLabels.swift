@@ -76,6 +76,8 @@ extension ActionKind {
         case .showDesktop: .showDesktopAction
         case .previousSpace: .previousSpaceAction
         case .nextSpace: .nextSpaceAction
+        case .radialMenu: .radialMenu
+        case .actionSequence: .actionSequence
         case .doNothing: .doNothingAction
         case .copy: .copyAction
         case .paste: .pasteAction
@@ -107,6 +109,10 @@ extension ActionKind {
         case .pauseRebind: .pauseRebindAction
         case .nextProfile: .nextProfileAction
         case .previousProfile: .previousProfileAction
+        case .lightingPreset1: .lightingPresetAction(1)
+        case .lightingPreset2: .lightingPresetAction(2)
+        case .lightingPreset3: .lightingPresetAction(3)
+        case .restoreLighting: .lightingReapply
         }
     }
 }
@@ -147,7 +153,7 @@ extension RebindAction {
         case .workspace: .workspaceActionFailed
         case .appleShortcut: .appleShortcutFailed
         case .text: .insertTextFailed
-        case .doNothing, .control, .modifier: nil
+        case .radial, .sequence, .doNothing, .control, .modifier: nil
         }
     }
 
@@ -157,7 +163,7 @@ extension RebindAction {
         switch self {
         case .shortcut(let shortcut): return kind == .keyboardShortcut ? InputLabels.shortcut(shortcut) : title
         case .mouse, .media, .system, .sleepSystem, .lockScreen, .window, .windowLayout, .windowCycle, .dock,
-            .doNothing, .control, .modifier:
+            .radial, .sequence, .doNothing, .control, .modifier:
             return title
         case .text(let text): return "\(title): \(text.count > 24 ? String(text.prefix(24)) + "…" : text)"
         case .appleShortcut(let target): return "\(title): \(target.name)"
@@ -230,6 +236,8 @@ extension ActionKind {
         case .showDesktop: "desktopcomputer"
         case .previousSpace: "arrow.left.square"
         case .nextSpace: "arrow.right.square"
+        case .radialMenu: "circle.hexagongrid"
+        case .actionSequence: "list.number"
         case .doNothing: "nosign"
         case .copy: "doc.on.doc"
         case .paste: "doc.on.clipboard"
@@ -260,6 +268,7 @@ extension ActionKind {
         case .nextDisplay: "rectangle.2.swap"
         case .pauseRebind: "pause"
         case .nextProfile, .previousProfile: "square.on.square"
+        case .lightingPreset1, .lightingPreset2, .lightingPreset3, .restoreLighting: "lightbulb"
         }
     }
 }

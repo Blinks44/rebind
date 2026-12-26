@@ -10,6 +10,8 @@ nonisolated struct BindingEditorDraft {
     var pointerDirection: PointerDirection
     var scrollDirection: ScrollDirection
     var holdsOutput: Bool
+    var name: String
+    var group: String
     var note: String
     /// The app the rule is limited to; nil for every app.
     var ruleApplication: ApplicationTarget?
@@ -48,6 +50,8 @@ nonisolated struct BindingEditorDraft {
         activation = existing?.activation ?? .press
         holdDurationMilliseconds = existing?.holdDurationMilliseconds ?? 500
         holdsOutput = existing?.holdsOutput ?? false
+        name = existing?.name ?? ""
+        group = existing?.group ?? ""
         note = existing?.note ?? ""
         ruleApplication = existing?.application
         tapOutput = existing?.tapShortcut
@@ -127,6 +131,10 @@ nonisolated struct BindingEditorDraft {
             && source.canHoldOutput && action.canBeHeld
         binding.tapShortcut = binding.activation == .hold ? tapOutput : nil
         binding.application = ruleApplication
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let category = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        binding.name = title.isEmpty ? nil : title
+        binding.group = category.isEmpty ? nil : category
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         binding.note =
             trimmed.isEmpty

@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import ApplicationServices
 import Carbon
@@ -18,13 +19,20 @@ import Synchronization
     var recording: RecordingRequest?
     /// The remembered Settings section and a pending main-window route from menu/command actions.
     var settingsSection: SettingsSection = .general
-    var requestedDestination: MainDestination?
+    // Clearing a consumed request and repeating it can happen in one SwiftUI update.
+    private(set) var destinationRequestRevision: UInt64 = 0
+    var requestedDestination: MainDestination? {
+        didSet {
+            if requestedDestination != nil { destinationRequestRevision &+= 1 }
+        }
+    }
     var lastRecording: RecordedInput?
     private(set) var diagnostics = DiagnosticSnapshot()
     private(set) var audioCapabilities = AudioOutputCapabilities()
     let loginItem: LoginItemModel
     /// Mouse makers' apps running now, and the connected mice with their hardware settings.
     let companionApps: CompanionAppMonitor
+    @ObservationIgnored private lazy var radialPanel = RadialPanel(mailbox: mailbox, hardware: mouseHardware)
     let mouseHardware: MouseHardware
     let activeLanguage: AppLanguage
     @ObservationIgnored private let systemLanguages: [String]
@@ -128,6 +136,8 @@ import Synchronization
         configureEngine(updated)
         status = .paused
         error = nil
+        undoBindings.removeAll()
+        redoBindings.removeAll()
         configurationReplacementRevision &+= 1
         if languageChanged { languagePreferenceSaved(updated.languagePreference) }
         mouseHardware.refresh()
@@ -212,6 +222,7 @@ import Synchronization
     }
 
     func stop() {
+        radialPanel.close()
         resumeDeadline = nil
         cancelRecording()
         mailbox.stop()
@@ -251,9 +262,10 @@ import Synchronization
                 status: state.status, trackpadStatus: state.trackpadStatus, magicMouseStatus: state.magicMouseStatus,
                 audioCapabilities: state.audioCapabilities,
                 recorded: state.recorded, paused: state.emergencyPause, failed: state.actionFailed,
-                profileStep: state.profileStep
+                profileStep: state.profileStep, lightingSlot: state.lightingSlot
             )
             state.profileStep = 0
+            state.lightingSlot = nil
             state.actionFailed = nil
             state.recorded = nil
             state.emergencyPause = false
@@ -280,8 +292,12 @@ import Synchronization
             configuration.isEnabled = false
             trySave(paused)
         }
+        radialPanel.refresh()
         if resumeDeadline != nil { resumeIfDue() }
         refreshActionError(update.failed?.failureMessage)
+        if let slot = update.lightingSlot, !update.paused, !applyLightingSlot(slot) {
+            refreshActionError(.lightingActionUnavailable)
+        }
         if update.profileStep != 0 { stepProfile(by: update.profileStep) }
         if workspaceTask == nil, mailbox.hasWorkspaceRequest {
             let mailbox = mailbox
@@ -575,14 +591,54 @@ import Synchronization
         mouseHardware.apply(settings)
     }
 
+    @discardableResult
+    func applyLightingSlot(_ slot: Int, for keyboard: ConnectedAccessory? = nil) -> Bool {
+        guard !storageLocked else { return false }
+        var applied = Set<String>()
+        for device in mouseHardware.accessories where device.kind == .keyboard {
+            if let keyboard, keyboard.id != device.id || keyboard.deviceKey != device.deviceKey { continue }
+            guard !applied.contains(device.deviceKey), mouseHardware.keyboardLighting[device.id]?.supportsLogoColor == true,
+                companionApps.controller(ofVendor: device.vendorID, gaming: true) == nil,
+                let saved = configuration.keyboardLighting.first(where: { $0.deviceKey == device.deviceKey })
+            else { continue }
+            if slot == 0 {
+                setKeyboardLighting(saved)
+            } else if let preset = saved.presets?[slot] {
+                setKeyboardLighting(saved.applying(preset))
+            } else {
+                continue
+            }
+            applied.insert(device.deviceKey)
+        }
+        return !applied.isEmpty
+    }
+
+    func storeLightingPreset(_ preset: KeyboardLightingSettings.Preset?, slot: Int, deviceKey: String) {
+        guard !storageLocked, KeyboardLightingSettings.presetSlots.contains(slot),
+            let index = configuration.keyboardLighting.firstIndex(where: { $0.deviceKey == deviceKey })
+        else { return }
+        var updated = configuration
+        var presets = updated.keyboardLighting[index].presets ?? [:]
+        presets[slot] = preset
+        updated.keyboardLighting[index].presets = presets.isEmpty ? nil : presets
+        guard updated != configuration, updated.keyboardLighting[index].isValid else { return }
+        saveWithoutEngine(updated)
+    }
+
     /// Hardware confirmation precedes persistence; failed writes leave the last saved choice intact.
     func setKeyboardLighting(_ settings: KeyboardLightingSettings) {
         guard !storageLocked, settings.isValid else { return }
         mouseHardware.applyLighting(settings) { [weak self] success in
-            guard let self, success, !self.storageLocked else { return }
+            guard let self, !self.storageLocked else { return }
+            guard success else {
+                self.refreshActionError(.lightingWriteFailed)
+                return
+            }
             var updated = self.configuration
             if let index = updated.keyboardLighting.firstIndex(where: { $0.deviceKey == settings.deviceKey }) {
+                let presets = updated.keyboardLighting[index].presets
                 updated.keyboardLighting[index] = settings
+                updated.keyboardLighting[index].presets = presets
             } else {
                 updated.keyboardLighting.append(settings)
             }
@@ -636,6 +692,7 @@ import Synchronization
         lines.append(
             "Devices: battery readings=\(mouseHardware.batteries.count), lighting states=\(mouseHardware.keyboardLighting.count), lighting errors=\(mouseHardware.lightingErrors.count), saved lighting settings=\(configuration.keyboardLighting.count)"
         )
+        lines += mouseHardware.logitechCapabilitySummaries
         let kinds = Dictionary(grouping: rules, by: { ActionKind(action: $0.action).rawValue }).mapValues(\.count)
         lines.append("Actions: " + kinds.sorted { $0.key < $1.key }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", "))
         return lines.joined(separator: "\n")
@@ -664,6 +721,36 @@ import Synchronization
             return false
         }
         return trySave(updated)
+    }
+
+    private var undoBindings: [[Binding]] = []
+    private var redoBindings: [[Binding]] = []
+    var canUndoBindings: Bool { !undoBindings.isEmpty }
+    var canRedoBindings: Bool { !redoBindings.isEmpty }
+
+    func restoreBindings(redo: Bool) {
+        guard let snapshot = redo ? redoBindings.last : undoBindings.last else { return }
+        let current = configuration.bindings
+        var updated = configuration
+        updated.bindings = snapshot
+        guard trySave(updated, recordHistory: false) else { return }
+        if redo {
+            redoBindings.removeLast()
+            undoBindings.append(current)
+        } else {
+            undoBindings.removeLast()
+            redoBindings.append(current)
+        }
+    }
+
+    func setBindings(_ ids: Set<UUID>, enabled: Bool) {
+        var updated = configuration
+        updated.bindings = updated.bindings.map { binding in
+            var result = binding
+            if ids.contains(binding.id) { result.isEnabled = enabled }
+            return result
+        }
+        if updated != configuration { trySave(updated) }
     }
 
     func delete(_ id: UUID) {
@@ -847,7 +934,7 @@ import Synchronization
         }
     }
 
-    @discardableResult private func trySave(_ updated: Configuration) -> Bool {
+    @discardableResult private func trySave(_ updated: Configuration, recordHistory: Bool = true) -> Bool {
         guard !storageLocked else {
             error = .storageUnreadable
             return false
@@ -858,6 +945,15 @@ import Synchronization
             if configuration.selectedProfileID != updated.selectedProfileID {
                 recording = nil
                 lastRecording = nil
+                undoBindings.removeAll()
+                redoBindings.removeAll()
+                if let profile = updated.selectedProfile {
+                    AccessibilityNotification.Announcement(AppLocalization.string(.profileSelected) + " · " + profile.title).post()
+                }
+            } else if recordHistory && configuration.bindings != updated.bindings {
+                if undoBindings.count == 20 { undoBindings.removeFirst() }
+                undoBindings.append(configuration.bindings)
+                redoBindings.removeAll()
             }
             configuration = updated
             configureEngine(updated)

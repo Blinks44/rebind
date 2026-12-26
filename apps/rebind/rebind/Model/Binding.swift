@@ -13,6 +13,8 @@ nonisolated struct Binding: Codable, Identifiable, Equatable, Sendable {
     var holdsOutput = false
     /// The user's own description of the rule; nil when there is none.
     var note: String?
+    var name: String?
+    var group: String?
     /// For a hold rule: sent when the trigger is released before the hold time.
     var tapShortcut: KeyboardShortcut?
     /// The rule works only while this app is in front; nil means in every app. A rule for an
@@ -24,10 +26,12 @@ nonisolated struct Binding: Codable, Identifiable, Equatable, Sendable {
     var isValid: Bool {
         (scope == trigger.scope || (scope == .magicTrackpad && trigger.isTrackpad)) && trigger.isSupported && action.isSupported
             && modifiers.subtracting(.supported).isEmpty
+            && (!action.isRadial || activation == .press)
             && matchKey != MatchKey.emergencyBypass
             && (activation == .press || (!trigger.isScroll && !trigger.holdsButton && !trigger.isTouchGesture))
             && (!trigger.isTouchGesture || modifiers.isEmpty || ModifierSet.trackpadChoices.contains(modifiers))
             && (100...5000).contains(holdDurationMilliseconds)
+            && (name.map(Self.isValidNote) ?? true) && (group.map(Self.isValidNote) ?? true)
             && (note.map(Self.isValidNote) ?? true)
             && (!holdsOutput || (activation != .doublePress && trigger.canHoldOutput && action.canBeHeld))
             && (holdsOutput || !action.requiresHeldOutput)
@@ -39,7 +43,7 @@ nonisolated struct Binding: Codable, Identifiable, Equatable, Sendable {
 extension Binding {
     nonisolated private enum CodingKeys: String, CodingKey {
         case id, scope, trigger, modifiers, action, isEnabled, activation, holdDurationMilliseconds, holdsOutput, note, tapShortcut
-        case application
+        case application, name, group
     }
 
     nonisolated init(from decoder: any Decoder) throws {
@@ -56,6 +60,8 @@ extension Binding {
             values.contains(.holdDurationMilliseconds)
             ? try values.decode(UInt32.self, forKey: .holdDurationMilliseconds) : 500
         holdsOutput = values.contains(.holdsOutput) ? try values.decode(Bool.self, forKey: .holdsOutput) : false
+        name = try values.decodeIfPresent(String.self, forKey: .name)
+        group = try values.decodeIfPresent(String.self, forKey: .group)
         note = try values.decodeIfPresent(String.self, forKey: .note)
         tapShortcut = try values.decodeIfPresent(KeyboardShortcut.self, forKey: .tapShortcut)
         application = try values.decodeIfPresent(ApplicationTarget.self, forKey: .application)

@@ -17,14 +17,15 @@ import XCTest
                 action: .shortcut(.init(keyCode: 13, modifiers: .command)))
             try store.save(Configuration(bindings: [rule]))
             let model = AppModel(store: store, readPermissions: { InputPermissions(accessibility: true, posting: true) })
+            let editor = BindingEditor(model: model, scope: .magicMouse, existing: rule)
+            let controller = NSHostingController(rootView: editor.environment(\.locale, Locale.current).preferredColorScheme(.light))
+            let window = NSWindow(contentViewController: controller)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
             for language in AppLanguage.allCases {
                 for scheme in [ColorScheme.light, .dark] {
-                    let controller = NSHostingController(
-                        rootView: BindingEditor(model: model, scope: .magicMouse, existing: rule)
-                            .environment(\.locale, Locale(identifier: language.rawValue)).preferredColorScheme(scheme))
-                    let window = NSWindow(contentViewController: controller)
-                    window.isReleasedWhenClosed = false
-                    defer { window.close() }
+                    controller.rootView = editor.environment(\.locale, Locale(identifier: language.rawValue)).preferredColorScheme(scheme)
+                    window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                     for height in [488.0, 640.0] {
                         window.setContentSize(NSSize(width: 520, height: height))
                         try await Task.sleep(for: .milliseconds(80))
