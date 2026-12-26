@@ -1,10 +1,10 @@
-import { site } from '@/config/site'
+import { site } from './site.ts'
 import {
   baseLocale,
   type Locale,
   locales,
   localizeUrl,
-} from '@/integrations/i18n/paraglide/runtime'
+} from '../integrations/i18n/paraglide/runtime.js'
 
 export { type Locale, locales }
 export const defaultLocale = baseLocale

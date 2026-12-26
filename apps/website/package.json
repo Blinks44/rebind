@@ -18,31 +18,31 @@
     "test:smoke": "node --test src/test/worker.smoke.ts"
   },
   "dependencies": {
-    "@ark-ui/react": "^5.39.3",
-    "@moduix/react": "^3.0.1",
-    "@tanstack/react-router": "^1.170.45",
-    "@tanstack/react-start": "^1.169.3",
-    "lucide-react": "^1.61.0",
+    "@ark-ui/react": "^5.40.3",
+    "@moduix/react": "^3.4.3",
+    "@tanstack/react-router": "^1.172.1",
+    "@tanstack/react-start": "^1.170.3",
+    "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.64.0",
-    "@inlang/paraglide-js": "^2.29.1",
-    "@types/node": "^24.19.2",
-    "@types/react": "^19.3.0",
+    "@cloudflare/vite-plugin": "^1.72.4",
+    "@inlang/paraglide-js": "^3.5.1",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "oxfmt": "^0.74.0",
-    "oxlint": "^1.89.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.5",
-    "vite-imagetools": "^12.0.1",
-    "vitest": "^5.0.5",
-    "wrangler": "^4.151.3"
+    "@vitejs/plugin-react": "^6.4.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-imagetools": "^12.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   },
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.14.0"
+  "packageManager": "pnpm@12.31.0"
 }
