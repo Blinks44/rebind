@@ -71,4 +71,6 @@ The idle transition used to discard the last confirmed output. When battery poli
 
 See the [combined build checks](RADIAL-001.md#build-68-review) for app and HIDPP test results.
 
-Next, verify the installed candidate on a known color baseline. Check physical colors, idle wake, charging, G HUB transitions, reconnection, G603 DPI, menu and bindings, VoiceOver and update preservation. Do not infer physical RGB correctness from simulated responses.
+On 2026-12-27 the tester confirmed lighting, idle and wake in normal use. This does not isolate delayed battery reports, system sleep or a receiver power cycle. See [1.5.0 release checks](REL-150.md).
+
+Next, verify separate zone colors on a known baseline, charging, G HUB transitions, reconnection, G603 DPI, menu and bindings, VoiceOver and update preservation. Do not infer physical RGB correctness from simulated responses.

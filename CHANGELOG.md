@@ -2,16 +2,23 @@
 
 Notable changes to Rebind. Versions follow the app version shown in **About Rebind**.
 
-## 1.5.0 (unreleased)
+## 1.5.0: 2026-12-27
 
-- Assign a radial menu with four or eight directions to a mouse button, shortcut or supported gesture. Move and release to choose an action, or press Esc to cancel.
-- Combine up to 32 actions in a sequence. Reorder steps, add delays and copy steps from another binding.
-- Find bindings by pressing a key or mouse button. Name and group bindings, check which app uses a rule, enable or disable search results together and undo edits.
-- See the active profile in the menu bar and choose a timed or indefinite pause from one submenu.
-- Change the G603 polling rate over LIGHTSPEED and adjust DPI on supported mice.
-- Save three lighting presets in Rebind for supported Logitech keyboards, set a separate G915 TKL logo color and dim the lights as the battery runs low.
-- Restore the last applied keyboard colors after idle even when the battery reading arrives late.
-- Export a backup before updating if you may return to an earlier version. Older versions cannot read settings saved by 1.5.
+**Put four or eight actions on one mouse button.** Hold the button to open a radial menu, move toward an action and release. Try adding window controls so a flick to the left or right moves the window to that side of the screen. Return to the center to cancel. A shortcut or gesture can open the same kind of menu.
+
+**Run a sequence.** Open an app, wait a moment, then send a shortcut. Combine up to 32 steps, reorder them or copy them from another binding. Press Esc to stop.
+
+**Find and edit bindings.** Forgot what a button does? Press it in the trigger search to find the binding without running it. Give bindings names, organize them into groups and turn several on or off together. You can undo and redo edits.
+
+**Logitech devices**
+
+- Save up to three lighting presets and switch between them from the menu bar or a binding. On the G915 TKL, the keys and logo can have different colors.
+- Dim the keyboard automatically when the battery runs low. Rebind restores your colors after idle even if the battery reading arrives late.
+- Change the polling rate of a G603 over LIGHTSPEED and jump to common DPI settings on supported mice.
+
+The new menu bar icon shows when bindings are paused. You can see which profile is active, pause for a few minutes or stay paused until you resume.
+
+**Export your settings before updating** if you might go back to 1.4.3. Older versions can’t read settings saved by 1.5.
 
 ## 1.4.3: 2026-12-25
 

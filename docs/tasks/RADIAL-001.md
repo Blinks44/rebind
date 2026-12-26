@@ -61,6 +61,8 @@ The two [Keycap templates](../DESIGN.md) use the approved 18 pt Sketch paths. Th
 
 ## Installed acceptance
 
+On 2026-12-27 the tester confirmed that sectors highlight in the invoked menu. The exact build, trigger and display setup were not recorded. See [1.5.0 release checks](REL-150.md).
+
 Compare the running and paused icons on light and dark menu bars.
 
 Check the panel over a white document, especially the lower arc and the gap above the hint. Move from arrow keys back to pointer selection, then test hover in the editor without clicking.

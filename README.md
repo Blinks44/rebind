@@ -90,10 +90,11 @@ brew install --cask blinks44/tap/rebind
 
 - **Independent wheel direction:** reverse vertical and horizontal mouse scrolling without affecting trackpad natural scrolling.
 - **Per-mouse smooth scrolling:** tune glide strength (*Gentle*, *Standard*, *Strong*) and wheel speed separately per mouse.
-- **Logitech HID++ 2.0:** configure pointer speed (DPI), SmartShift mode and sensitivity, High-resolution wheel, Gesture button, live menu bar battery charge, and compatible keyboard lighting (e.g. G915 TKL). Warns when Logi Options+ or G HUB is active.
+- **Logitech HID++ 2.0:** configure pointer speed (DPI), SmartShift mode and sensitivity, High-resolution wheel, Gesture button, live menu bar battery charge, and compatible keyboard lighting (e.g. G915 TKL). Change the G603 polling rate over LIGHTSPEED and save three lighting presets on supported keyboards. See [Logitech controls](docs/USAGE.md#logitech-controls-in-15) for hardware limits. Rebind warns when Logi Options+ or G HUB is active.
 
 **Actions &amp; Profiles**
 
+- [Radial menus and sequences](docs/USAGE.md#actions-and-bindings-in-15). Choose from four or eight directions, or run up to 32 steps in order. Search by pressing a trigger, group bindings and undo edits.
 - **Unified action catalog:** shortcuts, named macOS commands, modifier holds, mouse clicks/scroll, Insert Text (stored locally in plain text), window tiling (halves, quarters, Fill, Center, Fill with Left Margin, Fill Centered, next display), Mission Control &amp; Spaces, media/volume/brightness, lock/sleep, open app/file/URL, Apple Shortcuts, pause/profile switch.
 - **Profiles &amp; Starter Setups:** per-app rules, excluded apps (e.g. games/VMs), manual profile switching from the menu bar, JSON import/export, and **4 built-in offline Starter Setups** (*Browser Navigation*, *Window Management*, *Magic Mouse Basics*, *Mouse Basics*) with trigger &amp; conflict preview.
 - **Menu bar &amp; updates:** live multi-device battery percentages, inline DPI slider, Ed25519-signed [Sparkle](https://sparkle-project.org) updates, and 6 UI languages (English, Russian, German, French, Spanish, Simplified Chinese).
