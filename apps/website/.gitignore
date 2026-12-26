@@ -3,6 +3,8 @@ node_modules/
 dist/
 .tanstack/
 .wrangler/
+# Cloudflare Build Output, runtime types and local Worker state.
+.cloudflare/
 # Local environment values and credentials.
 .env*
 !.env.example

@@ -10,12 +10,13 @@
     "lint": "oxlint --deny-warnings .",
     "format": "oxfmt --write .",
     "test": "vitest run",
-    "check": "pnpm run prepare && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
-    "deploy": "pnpm check && pnpm build && wrangler deploy",
-    "deploy:dry-run": "pnpm build && wrangler deploy --dry-run",
+    "check": "pnpm run prepare && pnpm cf-typegen && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "deploy": "pnpm check && pnpm build && cf deploy --prebuilt",
+    "deploy:dry-run": "pnpm build && cf deploy --prebuilt --dry-run",
     "format:check": "oxfmt --check .",
     "prepare": "paraglide-js compile --project ./project.inlang --outdir ./src/integrations/i18n/paraglide --strategy url baseLocale",
-    "test:smoke": "node --test src/test/worker.smoke.ts"
+    "test:smoke": "node --test src/test/worker.smoke.ts",
+    "cf-typegen": "cf workers types"
   },
   "dependencies": {
     "@ark-ui/react": "^5.40.3",
@@ -27,19 +28,19 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.72.4",
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@inlang/paraglide-js": "^3.5.1",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "cf": "^1.4.0",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-imagetools": "^12.0.2",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.177.0"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=24.0.0"

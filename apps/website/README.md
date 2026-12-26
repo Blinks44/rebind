@@ -4,7 +4,7 @@ TanStack Start, React 19 and TypeScript, built with Vite for Cloudflare Workers 
 
 ## Local development
 
-Use Node.js 24 and pnpm 12.31.0 to match CI. The workflow reads the pnpm version from `package.json`. Keep `@types/node` on the Node 24 line and the Cloudflare Vite plugin on 1.x while deploying with `wrangler.jsonc`. Version 2 requires a separate migration to Cloudflare's typed configuration.
+Use Node.js 24 and pnpm 12.31.0 to match CI. The workflow reads the pnpm version from `package.json`. Keep `@types/node` on the Node 24 line.
 
 Run from this directory:
 
@@ -17,7 +17,7 @@ Open the URL printed by Vite (normally http://127.0.0.1:3000). No environment va
 
 ```sh
 pnpm format         # Oxfmt writes formatting
-pnpm check          # Paraglide, Oxfmt check, Oxlint, TypeScript, Vitest
+pnpm check          # Paraglide, Worker types, Oxfmt check, Oxlint, TypeScript, Vitest
 pnpm build          # Production browser assets and Worker
 pnpm preview        # Production build in local workerd
 pnpm deploy:dry-run # Rebuild and package without uploading
@@ -70,10 +70,12 @@ Review performed: live desktop/mobile/404/menu/Drawer source and saved notes; co
 
 ## Cloudflare deployment
 
-`wrangler.jsonc` declares a Worker Custom Domain for `rebind.moduix.dev`, with `workers.dev` and preview URLs disabled. It uses the official Cloudflare Vite plugin, `nodejs_compat`, and compatibility date `2026-10-19`, the date used for the current deployment. No database or other bindings are needed. Hashed browser assets receive immutable caching through `public/_headers`.
+[`cloudflare.config.ts`](cloudflare.config.ts) defines the `rebind-website` Worker and its custom domain `rebind.moduix.dev`. The Worker uses `src/server.ts`, `nodejs_compat` and compatibility date `2026-10-19`. Both `workers.dev` and preview URLs are disabled. Keep the apex domain and its application unchanged. The Worker has no database or other bindings. Hashed assets use the cache policy in `public/_headers`.
 
-When publication is requested, authenticate Wrangler to the Cloudflare account that owns the active `moduix.dev` zone, then run `pnpm deploy`. Custom Domains let Cloudflare manage DNS and TLS for this subdomain; no additional domain purchase is required. A read-only public audit on 2026-10-25 passed all seven HTTP smoke tests over HTTPS, including localized SEO, robots and sitemap; see WEB-001. Deployment provenance and actual search indexing are not established by these checks. Do not use the DNS apex or change `moduix.dev`'s existing application. In Workers Builds, set the root directory to `apps/website`, build command to `pnpm build` and deploy command to `pnpm exec wrangler deploy` after configuring dependency installation.
+The [Cloudflare Vite plugin v2](https://developers.cloudflare.com/workers/vite-plugin/v2-beta/) builds the browser assets and server bundle in `.cloudflare/output`. The local simulator and generated Worker types also live under `.cloudflare/`. Run `pnpm cf-typegen` to refresh declarations independently of `pnpm check`.
 
-Known upstream build warnings: the landing bundle also crosses Vite’s 500 kB uncompressed advisory (about 171 kB gzip); no manual chunk framework or warning suppression is added. Other warnings: moduix 3.0.1's shared CSS includes Tailwind's `@theme` metadata even in its CSS Modules foundation; Lightning CSS reports it as unknown. Vite also reports a CSS sourcemap warning. Production builds and the verified styles work; no Tailwind dependency or library patch is introduced to hide these warnings.
+GitHub Actions checks and builds the site. To publish, sign in with `pnpm exec cf auth login` using the account that owns the Worker. Run `pnpm run deploy` to check, build and upload once. To publish an existing build after previewing and testing it, run `pnpm exec cf deploy --prebuilt` from the same directory. With Workers Builds, set the root to `apps/website`, build with `pnpm build` and deploy with `pnpm exec cf deploy --prebuilt`.
+
+After deployment, run `WEBSITE_TEST_ORIGIN=https://rebind.moduix.dev pnpm test:smoke`. The landing bundle still triggers Vite’s 500 kB chunk size warning.
 
 References: [Cloudflare's TanStack Start setup](https://developers.cloudflare.com/workers/framework-guides/web-apps/tanstack-start/), [Paraglide's official TanStack integration](https://paraglidejs.com/tanstack-start), [moduix setup](https://moduix.dev/docs/quick-start), [moduix themes](https://moduix.dev/docs/themes), [Oxlint configuration](https://oxc.rs/docs/guide/usage/linter/config).
