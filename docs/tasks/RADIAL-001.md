@@ -1,6 +1,6 @@
 # Radial menu for Rebind 1.5
 
-2026-12-26 · 1.5.0 (68) · awaiting_verification
+2026-12-27 · 1.5.0 (71) · awaiting_verification
 
 Use the [Sketch source](../DESIGN.md) and [behavior](../SPEC.md#radial-menu). Build 66 contains the Logitech work only for this milestone.
 
@@ -41,6 +41,28 @@ AppKit reported 101 live windows during the full Magic Mouse layout run. The fix
 
 The local app and Sparkle feed both report 1.5.0 (68). App and DMG signatures, image verification and SHA-256 passed (prefix `8e869edc7f5c`). No installation, notarization or publication.
 
+## Build 69 hover and rendering
+
+Reviewed the live Sketch invocation frames and editor context. The preview highlights the sector beneath the pointer without changing the saved selection. Pointer movement resumes tracking after keyboard navigation unless the selection is already confirmed. A button released during keyboard navigation no longer leaves a pending mouse choice. The panel reuses its hosting view, tracks during event tracking and leaves shadows to the circle and hint capsule. Center and sector symbols use the same sizing and weight.
+
+The focused run passed 57 Swift Testing tests and two layout XCTest cases. Inspected native four- and eight-way renders on white. The bitmap test compares the right sector with and without selection. The fixture does not test the window server's composition over another app. Format, strict lint and diff checks passed.
+
+Local 1.5.0 (69) passed app and DMG signature checks, image verification and SHA-256 (prefix `6787532e9bdb`). No installation, notarization or publication.
+
+## Build 70 pointer tracking
+
+The tester reported missing hover fill in the invoked panel on build 69. A native fixture reproduced a missed selection when drag events moved and the sampled pointer stayed centered. The panel now uses the held button’s drag coordinates, with the current Quartz position for other pointer movement. The release location still determines the final choice. No new event subscription.
+
+On 2026-12-27 the focused run passed 57 Swift Testing tests and three XCTest cases. The new fixture checks synthetic center, right, left and center movement in one live panel, including the right sector’s rendered color and cancellation on release. Format, lint, diff, app and DMG signatures, image and SHA-256 verification passed for 1.5.0 (70), checksum prefix `9bef040e69a4`. No physical input verification, installation, notarization or publication.
+
+## Build 71 menu bar icon
+
+The two [Keycap templates](../DESIGN.md) use the approved 18 pt Sketch paths. The compiled AppKit images passed size, template rendering and alpha checks for the silhouette, arrows and pause bars. On 2026-12-27 the focused run passed 41 Swift Testing tests and three XCTest cases including the live panel drag fixture. Format, lint, diff, app and DMG signature checks, image verification and SHA-256 passed for 1.5.0 (71), checksum prefix `9c9cf7363c7b`. No installation, notarization or publication.
+
 ## Installed acceptance
+
+Compare the running and paused icons on light and dark menu bars.
+
+Check the panel over a white document, especially the lower arc and the gap above the hint. Move from arrow keys back to pointer selection, then test hover in the editor without clicking.
 
 Use a disposable profile to check the four-way window and eight-way browser examples, multiple displays, device disconnect, focus changes, lock and secure input. Check keyboard navigation, VoiceOver and Reduce Motion. Exercise a launch followed by a shortcut with the target already running and cold. Verify real updates from 1.4.3 and build 66, including grants and the [device checklist](LOGI-001.md).

@@ -19,6 +19,7 @@ nonisolated struct RadialSession: Sendable {
     let menu: RadialMenu
     var button: InputTrigger?
     var origin: CGPoint?
+    var drag: CGPoint?
     var release: CGPoint?
     var displayCenter: CGPoint?
     var selection: Int?

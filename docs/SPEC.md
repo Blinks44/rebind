@@ -241,7 +241,7 @@ Every supported trigger uses the **same** action catalog. Group actions, search 
 
 ### Radial menu
 
-[Radial Menu](tasks/RADIAL-001.md) belongs to one binding in the selected profile and inherits its app scope. Use four or eight fixed directions and the shared action picker. Exclude nested menus. Preserve hidden diagonal assignments. Require at least one visible assignment. Preview and editing never dispatch actions.
+[Radial Menu](tasks/RADIAL-001.md) belongs to one binding in the selected profile and inherits its app scope. Use four or eight fixed directions and the shared action picker. Exclude nested menus. Preserve hidden diagonal assignments. Require at least one visible assignment. Preview and editing never dispatch actions. Hover highlights a direction without committing it. Pointer movement resumes selection after keyboard navigation.
 
 On a supported mouse button, select by direction and commit once on release. The center, Esc and unassigned directions cancel. Shortcuts and completed gestures require explicit confirmation. When display bounds force the center away from the pointer, require a click or keyboard confirmation without moving the pointer. Recheck context and action availability before dispatch. Cancel on context or input loss.
 

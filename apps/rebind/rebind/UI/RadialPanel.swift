@@ -4,13 +4,14 @@ import Synchronization
 
 @MainActor final class RadialPanel: NSObject {
     private let mailbox: EngineMailbox
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var timer: Timer?
     private var current: UInt64?
     private var center = CGPoint.zero
     private var shifted = false
     private var showHint = false
     private var firstPointer = CGPoint.zero
+    private var lastPointer = CGPoint.zero
     private var selected: Int?
     private var held = false
     private var pid: pid_t?
@@ -41,7 +42,7 @@ import Synchronization
     }
 
     @objc private func update() {
-        guard let session = mailbox.state.withLock({ $0.radial }) else {
+        guard var session = mailbox.state.withLock({ $0.radial }) else {
             close()
             return
         }
@@ -49,7 +50,21 @@ import Synchronization
             finish(nil, id: session.id)
             return
         }
-        let pointer = NSEvent.mouseLocation
+        // A held trigger reports Quartz coordinates even when the panel ignores mouse events.
+        let point = session.drag ?? CGEvent(source: nil)?.location
+        guard let point else {
+            finish(nil, id: session.id)
+            return
+        }
+        let pointer = CGPoint(x: point.x, y: primary.frame.maxY - point.y)
+        if session.id == current, session.keyboard, pointer != lastPointer, !session.confirm {
+            mailbox.state.withLock { state in
+                guard state.radial?.id == session.id, state.radial?.confirm == false else { return }
+                state.radial?.keyboard = false
+                session.keyboard = false
+            }
+        }
+        lastPointer = pointer
         let origin = session.origin.map { CGPoint(x: $0.x, y: primary.frame.maxY - $0.y) } ?? pointer
         let radius = session.menu.radius
         let fresh = current != session.id
@@ -85,7 +100,7 @@ import Synchronization
             return
         }
         let holding = session.button != nil && !shifted && !session.keyboard
-        guard fresh || direction != selected || holding != held else { return }
+        guard fresh || session.selection != direction || direction != selected || holding != held else { return }
         let quartzCenter = CGPoint(x: center.x, y: primary.frame.maxY - center.y)
         mailbox.state.withLock { state in
             guard state.radial?.id == session.id else { return }
@@ -102,25 +117,26 @@ import Synchronization
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         window.backgroundColor = .clear
         window.isOpaque = false
+        // Only the circle and capsule cast shadows. A panel shadow traces their combined alpha.
+        window.hasShadow = false
         window.hidesOnDeactivate = false
         window.ignoresMouseEvents = holding
-        let ring = VStack(spacing: 12) {
-            RadialRing(menu: session.menu, selected: direction) { [weak self] choice in
-                self?.finish(choice, id: session.id)
-            }
-            if showHint {
-                Text(holding ? LocalizedStringResource.planHold : .planKeys)
-                    .font(Theme.caption).lineLimit(1).minimumScaleFactor(0.85)
-                    .padding(.horizontal, 14).frame(height: 36)
-                    .background(Theme.sheetSurface, in: Capsule()).shadow(color: .black.opacity(0.14), radius: 5, y: 2)
-            }
-        }.frame(width: width - 32).padding(16).environment(\.locale, AppLocalization.language.locale)
-        window.contentView = NSHostingView(rootView: ring)
+        let content = RadialPanelContent(menu: session.menu, direction: direction, holding: holding, showHint: showHint) {
+            [weak self] choice in
+            self?.finish(choice, id: session.id)
+        }
+        if let host = window.contentView as? NSHostingView<RadialPanelContent> {
+            host.rootView = content
+        } else {
+            window.contentView = NSHostingView(rootView: content)
+        }
         window.setFrame(frame, display: true)
         if fresh {
             panel = window
             window.orderFrontRegardless()
-            timer = Timer.scheduledTimer(timeInterval: 1.0 / 60, target: self, selector: #selector(update), userInfo: nil, repeats: true)
+            let tracking = Timer(timeInterval: 1.0 / 60, target: self, selector: #selector(update), userInfo: nil, repeats: true)
+            RunLoop.main.add(tracking, forMode: .common)
+            timer = tracking
             AccessibilityNotification.Announcement(AppLocalization.string(holding ? .planHold : .planKeys)).post()
         }
         if let direction {
@@ -140,5 +156,28 @@ import Synchronization
         }
         close()
         mailbox.signalWork()
+    }
+}
+
+struct RadialPanelContent: View {
+    let menu: RadialMenu
+    let direction: Int?
+    let holding: Bool
+    let showHint: Bool
+    let choose: (Int?) -> Void
+
+    var body: some View {
+        let width = showHint ? 424 : menu.radius * 2 + 32
+        VStack(spacing: 12) {
+            RadialRing(menu: menu, selected: direction, choose: choose)
+            if showHint {
+                Text(holding ? LocalizedStringResource.planHold : .planKeys)
+                    .font(Theme.caption).lineLimit(1).minimumScaleFactor(0.85)
+                    .padding(.horizontal, 14).frame(height: 36)
+                    .background {
+                        Capsule().fill(Theme.sheetSurface).shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                    }
+            }
+        }.frame(width: width - 32).padding(16).environment(\.locale, AppLocalization.language.locale)
     }
 }

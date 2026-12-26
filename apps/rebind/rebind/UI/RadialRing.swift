@@ -26,19 +26,24 @@ struct RadialRing: View {
     var preview = false
     let choose: (Int?) -> Void
 
+    @State private var hovered: Int?
+    private var highlighted: Int? { preview ? hovered ?? selected : selected }
+    private var iconSize: CGFloat { preview ? 21 : 24 }
     private var size: CGFloat { preview ? 300 : menu.radius * 2 }
     private var inner: CGFloat { preview ? 46 : menu.diagonals ? 62 : 54 }
-    private var focus: RebindAction? { selected.flatMap { menu.slots[$0] } }
+    private var focus: RebindAction? { highlighted.flatMap { menu.slots[$0] } }
 
     var body: some View {
         ZStack {
-            Circle().fill(Theme.sheetSurface).overlay(Circle().fill(Theme.insetSurface))
+            Circle().fill(Theme.sheetSurface)
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                .overlay(Circle().fill(Theme.insetSurface))
             ForEach(menu.directions, id: \.self) { i in
                 let sector = Sector(index: i, diagonals: menu.diagonals, inner: inner)
                 let action = menu.slots[i]
                 let angle = CGFloat(i) * .pi / 4
                 let distance = preview ? 99.0 : menu.diagonals ? 119.0 : 99.0
-                let active = selected == i && (preview || action != nil)
+                let active = highlighted == i && (preview || action != nil)
                 Button {
                     choose(i)
                 } label: {
@@ -46,8 +51,7 @@ struct RadialRing: View {
                         .overlay(sector.stroke(Theme.borderSubtle, lineWidth: 1))
                         .overlay {
                             VStack(spacing: 4) {
-                                Image(systemName: action.map { ActionKind(action: $0).symbol } ?? (preview ? "plus" : "minus.circle"))
-                                    .font(.system(size: preview ? 21 : 24, weight: .medium))
+                                icon(action, fallback: preview ? "plus" : "minus.circle")
                                     .foregroundStyle(active ? Color.white : action == nil ? Theme.textSecondary : Theme.accent)
                                 if !preview {
                                     Text(action?.label ?? AppLocalization.string(.planEmpty))
@@ -66,14 +70,33 @@ struct RadialRing: View {
                 choose(nil)
             } label: {
                 VStack(spacing: 4) {
-                    Image(systemName: focus.map { ActionKind(action: $0).symbol } ?? (preview ? "plus" : "xmark"))
-                        .font(.title3).foregroundStyle(Theme.accent)
+                    icon(focus, fallback: preview ? "plus" : "xmark")
+                        .foregroundStyle(Theme.accent)
                     Text(focus?.label ?? AppLocalization.string(preview || selected != nil ? .planEmpty : .cancel))
                         .font(.caption).lineLimit(2).multilineTextAlignment(.center)
                 }.frame(width: inner * 2 - 12, height: inner * 2 - 12)
                     .background(Theme.sheetSurface, in: Circle()).contentShape(Circle())
             }.buttonStyle(.plain).accessibilityLabel(Text(.cancel)).allowsHitTesting(!preview).accessibilityHidden(preview)
-        }.frame(width: size, height: size).compositingGroup().shadow(color: .black.opacity(0.12), radius: preview ? 6 : 12, y: 4)
+        }.frame(width: size, height: size)
+            .onContinuousHover { phase in
+                guard preview else { return }
+                if case .active(let point) = phase {
+                    let dx = point.x - size / 2
+                    let dy = point.y - size / 2
+                    hovered = (inner...size / 2 - 6).contains(hypot(dx, dy)) ? menu.direction(dx: dx, dy: dy) : nil
+                } else {
+                    hovered = nil
+                }
+            }
+            .onChange(of: menu.diagonals) { hovered = nil }
+    }
+
+    private func icon(_ action: RebindAction?, fallback: String) -> some View {
+        let symbol = action.map { ActionKind(action: $0).symbol } ?? fallback
+        return Image(systemName: symbol)
+            .resizable().scaledToFit().fontWeight(.medium)
+            .frame(width: iconSize, height: iconSize)
+            .frame(height: iconSize + 4)
     }
 
     static func direction(_ i: Int) -> String { ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][i] }

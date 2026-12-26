@@ -871,8 +871,13 @@ nonisolated final class EngineMailbox: Sendable {
                 state.sequence = nil
             }
         }
+        if event.phase == .drag, state.radial?.button == event.trigger, let point = event.location {
+            state.radial?.drag = point
+        }
         if event.phase == .up, state.radial?.button == event.trigger {
-            state.radial?.release = event.location
+            state.radial?.drag = nil
+            let release = state.radial?.keyboard == true ? nil : event.location
+            state.radial?.release = release
             state.radial?.button = nil
         }
         // Evaluate once: a disabled pre-pass would cancel a temporal sequence.

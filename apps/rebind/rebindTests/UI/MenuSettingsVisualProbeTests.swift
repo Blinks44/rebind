@@ -4,6 +4,30 @@ import Testing
 @testable import rebind
 
 @MainActor @Suite(.serialized) struct MenuSettingsVisualProbeTests {
+    @Test func keycapTemplatesPreserveTransparentCutouts() throws {
+        for name in ["RebindMenuBar", "RebindMenuBarPaused"] {
+            let image = try #require(NSImage(named: name))
+            #expect(image.isTemplate)
+            #expect(image.size == NSSize(width: 18, height: 18))
+            let data = try #require(image.tiffRepresentation)
+            let bitmap = try #require(NSBitmapImageRep(data: data))
+            func alpha(_ x: Int, _ y: Int) throws -> CGFloat {
+                let color = bitmap.colorAt(x: x * bitmap.pixelsWide / 18, y: y * bitmap.pixelsHigh / 18)
+                return try #require(color).alphaComponent
+            }
+            #expect(try alpha(0, 0) < 0.1)
+            #expect(try alpha(9, 3) > 0.9)
+            if name == "RebindMenuBar" {
+                #expect(try alpha(8, 6) < 0.3)
+                #expect(try alpha(8, 11) < 0.3)
+            } else {
+                #expect(try alpha(6, 9) < 0.1)
+                #expect(try alpha(9, 9) > 0.9)
+                #expect(try alpha(11, 9) < 0.1)
+            }
+        }
+    }
+
     @Test func pauseUsesOneSubmenuAndResumeNeedsOneClick() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "RebindPauseMenu-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }

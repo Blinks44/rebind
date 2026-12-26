@@ -10,6 +10,8 @@ User decision 2026-10-12: the calm look of the current **Rebind.sketch** replace
 
 ## Current source: Rebind.sketch
 
+Menu bar icon · 2026-12-27 · Keycap (01) in Rebind.sketch, `04 · Brand`, `Brand/Menu Bar · Proposals`, is the approved source for build 71. Use the two 18 pt Keycap vectors with transparent arrows or pause bars. The standalone outline templates predate this choice.
+
 [Radial menu](tasks/RADIAL-001.md) · 2026-12-26 · Approved direction for 1.5. Open `07 · Radial menu · Review` in Sketch. See 81–83 for invocation, 84–86 for editing, 87 for display edges and the guide for interaction details. Build 67 implements this flow. Sequence and rule tools reuse native controls and the action picker.
 
 Starter setups **2026-11-10** ([SETUP-001](tasks/SETUP-001-starter-setups.md)): new `06 · Starter setups · Review` page, frames 70–80 Light/Dark and self-contained interaction notes. Entry, four bundles, selectable previews/destination, conflicts, requirements, failure and result are saved and screenshot-reviewed. **User approved on 2026-11-10**; build 50 implements the flow with adaptive native controls. Six-language/two-theme native bounds checks pass; selected screenshots reviewed. Installed keyboard/VoiceOver and physical binding delivery remain open. Save checksum is task-owned.

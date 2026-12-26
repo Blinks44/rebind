@@ -7,7 +7,7 @@ Affected assessments reconciled with source/task records and tester reports thro
 
 | Capability | Current assessment | Hardware / OS tested | Evidence / limitations |
 |---|---|---|---|
-| [Radial menus, sequences and rule tools](tasks/RADIAL-001.md) | Implemented, awaiting verification | Build 68, synthetic events and native editor fixtures | Check physical triggers, foreground changes, display edges and VoiceOver on an installed copy |
+| [Radial menus, sequences and rule tools](tasks/RADIAL-001.md) | Implemented, awaiting verification | Build 70, synthetic drag input, native panel pixels and editor fixtures | Check physical triggers, foreground changes, display edges and VoiceOver on an installed copy |
 | Keyboard shortcut capture and remap | Implemented | No physical remap test; UI inspected on macOS 27.0.1 | Category-wide ordinary keys and exact primary modifiers; one-shot or supported held output. Real capture/injection requires grants and hardware |
 | Caps Lock, Fn/Globe and left/right modifier distinction | Outside current scope | None | Ordinary key remapping remains available; modifier-hold output is a separate implemented action, not a modifier-only trigger |
 | Middle/extra mouse recording | User-verified subset | G603 LIGHTSPEED, G HUB installed, 2026-10-08; host OS previously inventoried as 27.0.1 | User reports middle Button 3 and sides Buttons 4/5; Quartz indexes 2/3/4 follow the existing UI conversion, not an independent HID measurement. No per-device attribution proof |

@@ -104,6 +104,20 @@ struct ActionPlanTests {
         #expect(mailbox.nextAction() == nil)
     }
 
+    @Test func keyboardSelectionDoesNotCommitAnOldMouseRelease() {
+        let mailbox = EngineMailbox()
+        mailbox.configure(Configuration(isEnabled: true, bindings: [binding]))
+        mailbox.state.withLock { $0.status = .active }
+        #expect(mailbox.handle(InputEvent(trigger: .mouseButton(4), phase: .down, location: .zero), secureInput: false))
+        #expect(mailbox.handle(InputEvent(trigger: .key(124), phase: .down), secureInput: false))
+        #expect(mailbox.handle(InputEvent(trigger: .mouseButton(4), phase: .up, location: CGPoint(x: 120, y: 0)), secureInput: false))
+        let session = mailbox.state.withLock { $0.radial }
+        #expect(session?.selection == 2)
+        #expect(session?.release == nil)
+        #expect(session?.button == nil)
+        #expect(mailbox.nextAction() == nil)
+    }
+
     @Test func sequenceWaitsForSuccessAndDelay() throws {
         var state = EngineMailbox.State()
         state.sequence = SequenceRun(
