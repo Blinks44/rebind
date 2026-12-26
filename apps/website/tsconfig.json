@@ -19,5 +19,5 @@
     },
     "allowJs": true
   },
-  "include": ["src", "*.config.ts"]
+  "include": ["src", "*.config.ts", ".cloudflare/types"]
 }

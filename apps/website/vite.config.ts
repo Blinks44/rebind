@@ -10,7 +10,7 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   plugins: [
     imagetools(),
-    cloudflare({ viteEnvironment: { name: 'ssr' } }),
+    cloudflare(),
     tanstackStart(),
     react(),
     paraglideVitePlugin({

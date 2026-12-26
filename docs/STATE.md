@@ -1,6 +1,6 @@
 # Rebind engineering status
 
-2026-12-27. [Website dependencies](../apps/website/README.md) refreshed for Node 24 and Wrangler. Local audit fell from 12 advisories to zero. Frozen installation, 18 unit tests, seven Worker smoke tests, all 30 sitemap URLs and six-language Chrome checks passed. Verify the deployed Worker and Dependabot after merging.
+2026-12-27. [Website](../apps/website/README.md#cloudflare-deployment) now uses Cloudflare Vite plugin 2.2.3 and cf 1.4.0. All seven Dependabot alerts were fixed in #7. The migration preserved the Worker name, domain, compatibility settings, server bundle and client assets. Frozen install, audit, 18 unit tests, seven Worker tests, 30 sitemap URLs, Chrome checks in six languages and a deployment dry run passed. Repeat HTTP and browser checks after publication.
 
 2026-12-27. [1.5.0 (72)](releases/1.5.0.md) combines [radial menus, sequences and rule management](tasks/RADIAL-001.md) with [Logitech controls and lighting](tasks/LOGI-001.md). The [Keycap menu bar icon](DESIGN.md) shows whether bindings are running. Schema 55. Export settings before upgrading if you may need to downgrade. See [release verification](tasks/REL-150.md).
 

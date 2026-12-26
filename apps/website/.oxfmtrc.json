@@ -8,6 +8,7 @@
     "src/integrations/i18n/paraglide/**",
     "dist/**",
     ".wrangler/**",
+    ".cloudflare/**",
     ".tanstack/**",
     "pnpm-lock.yaml"
   ]
