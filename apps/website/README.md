@@ -4,7 +4,9 @@ TanStack Start, React 19 and TypeScript, built with Vite for Cloudflare Workers 
 
 ## Local development
 
-Requires Node.js 24+ and pnpm 12.14.0. Run from this directory:
+Use Node.js 24 and pnpm 12.31.0 to match CI. The workflow reads the pnpm version from `package.json`. Keep `@types/node` on the Node 24 line and the Cloudflare Vite plugin on 1.x while deploying with `wrangler.jsonc`. Version 2 requires a separate migration to Cloudflare's typed configuration.
+
+Run from this directory:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -68,7 +70,7 @@ Review performed: live desktop/mobile/404/menu/Drawer source and saved notes; co
 
 ## Cloudflare deployment
 
-`wrangler.jsonc` declares a Worker Custom Domain for `rebind.moduix.dev`, with `workers.dev` and preview URLs disabled. It uses the official Cloudflare Vite plugin, `nodejs_compat`, and compatibility date `2026-10-19`, the latest date supported by the installed workerd binary when verified. No database or other bindings are needed. Hashed browser assets receive immutable caching through `public/_headers`.
+`wrangler.jsonc` declares a Worker Custom Domain for `rebind.moduix.dev`, with `workers.dev` and preview URLs disabled. It uses the official Cloudflare Vite plugin, `nodejs_compat`, and compatibility date `2026-10-19`, the date used for the current deployment. No database or other bindings are needed. Hashed browser assets receive immutable caching through `public/_headers`.
 
 When publication is requested, authenticate Wrangler to the Cloudflare account that owns the active `moduix.dev` zone, then run `pnpm deploy`. Custom Domains let Cloudflare manage DNS and TLS for this subdomain; no additional domain purchase is required. A read-only public audit on 2026-10-25 passed all seven HTTP smoke tests over HTTPS, including localized SEO, robots and sitemap; see WEB-001. Deployment provenance and actual search indexing are not established by these checks. Do not use the DNS apex or change `moduix.dev`'s existing application. In Workers Builds, set the root directory to `apps/website`, build command to `pnpm build` and deploy command to `pnpm exec wrangler deploy` after configuring dependency installation.
 
